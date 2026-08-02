@@ -43,6 +43,35 @@ pip install -r requirements.txt
 python varroa_mite_gui.py
 ```
 
+#### Option 3: Run in Docker (Web Browser)
+
+The container runs the existing desktop GUI on a virtual display and exposes it through noVNC. You do not need an X server or a VNC client on the host.
+
+1. Create a local directory for the input images and saved results:
+```bash
+mkdir -p data
+```
+
+2. Build and start the application with Docker Compose:
+```bash
+docker compose up --build -d
+```
+
+3. Open [http://localhost:6080/vnc.html?autoconnect=1&resize=scale](http://localhost:6080/vnc.html?autoconnect=1&resize=scale) in a web browser. In VarroDetector's folder picker, choose `/data`; the Compose file maps that location to the host's `./data` directory. Results saved below `/data` are therefore retained on the host.
+
+4. Stop the application when finished:
+```bash
+docker compose down
+```
+
+To use the pre-built GitHub Container Registry image instead, remove the `build` section from `compose.yaml` (or run `docker compose pull` after doing so). Images are published as `ghcr.io/jodivaso/varrodetector:latest` for the default branch and with version tags for releases. If the package is private, first authenticate with `docker login ghcr.io`.
+
+The browser connection has no password and is intended for local access. Do not expose port `6080` directly to the public internet; place it behind an authenticated reverse proxy if remote access is required. The display size can be adjusted with the `SCREEN_WIDTH` and `SCREEN_HEIGHT` values in `compose.yaml`.
+
+##### Build workflow
+
+The GitHub Actions workflow in `.github/workflows/docker.yml` validates the image on pull requests and publishes an `linux/amd64` image to GitHub Container Registry on pushes to the default branch or a `v*` tag. The repository's **Actions** and **Packages: write** permissions must be enabled for publishing.
+
 
 ## 📖 Citation
 
