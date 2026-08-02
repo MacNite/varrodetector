@@ -1,0 +1,9 @@
+services:
+  varrodetector:
+    build:
+      context: .
+    image: ghcr.io/jodivaso/varrodetector:latest
+    ports:
+      - "127.0.0.1:7860:7860"
+    shm_size: "1gb"
+    restart: unless-stopped

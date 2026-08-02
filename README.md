@@ -43,6 +43,30 @@ pip install -r requirements.txt
 python varroa_mite_gui.py
 ```
 
+#### Option 3: Run in Docker (Browser-native interface)
+
+The container provides a browser-native interface: uploads, progress, results, and downloads are regular web controls rather than a streamed desktop. You do not need an X server, VNC client, or browser VNC canvas.
+
+1. Build and start the application with Docker Compose:
+```bash
+docker compose up --build -d
+```
+
+2. Open [http://localhost:7860](http://localhost:7860) in a web browser. Drag one or more JPG, PNG, HEIC, HEIF, or DNG images onto the upload area, choose a confidence threshold, and select **Analyze images**. Annotated images and mite counts appear directly in the browser. Use **Download results** to save a ZIP containing annotated images, YOLO labels, and `statistics.csv`.
+
+3. Stop the application when finished:
+```bash
+docker compose down
+```
+
+To use the pre-built GitHub Container Registry image instead, remove the `build` section from `compose.yaml` (or run `docker compose pull` after doing so). Images are published as `ghcr.io/jodivaso/varrodetector:latest` for the default branch and with version tags for releases. If the package is private, first authenticate with `docker login ghcr.io`.
+
+The browser connection has no login and Compose therefore binds port `7860` only to localhost. Do not expose it directly to the public internet; place it behind an authenticated reverse proxy if remote access is required.
+
+##### Build workflow
+
+The GitHub Actions workflow in `.github/workflows/docker.yml` validates the image on pull requests and publishes an `linux/amd64` image to GitHub Container Registry on pushes to the default branch or a `v*` tag. The repository's **Actions** and **Packages: write** permissions must be enabled for publishing.
+
 
 ## 📖 Citation
 
