@@ -4,12 +4,6 @@ services:
       context: .
     image: ghcr.io/jodivaso/varrodetector:latest
     ports:
-      - "127.0.0.1:6080:6080"
-    volumes:
-      # Images selected in the GUI must be available inside this directory.
-      - ./data:/data
-    environment:
-      SCREEN_WIDTH: "1600"
-      SCREEN_HEIGHT: "900"
+      - "127.0.0.1:7860:7860"
     shm_size: "1gb"
     restart: unless-stopped

@@ -43,30 +43,25 @@ pip install -r requirements.txt
 python varroa_mite_gui.py
 ```
 
-#### Option 3: Run in Docker (Web Browser)
+#### Option 3: Run in Docker (Browser-native interface)
 
-The container runs the existing desktop GUI on a virtual display and exposes it through noVNC. You do not need an X server or a VNC client on the host.
+The container provides a browser-native interface: uploads, progress, results, and downloads are regular web controls rather than a streamed desktop. You do not need an X server, VNC client, or browser VNC canvas.
 
-1. Create a local directory for the input images and saved results:
-```bash
-mkdir -p data
-```
-
-2. Build and start the application with Docker Compose:
+1. Build and start the application with Docker Compose:
 ```bash
 docker compose up --build -d
 ```
 
-3. Open [http://localhost:6080/vnc.html?autoconnect=1&resize=scale](http://localhost:6080/vnc.html?autoconnect=1&resize=scale) in a web browser. In VarroDetector's folder picker, choose `/data`; the Compose file maps that location to the host's `./data` directory. Results saved below `/data` are therefore retained on the host.
+2. Open [http://localhost:7860](http://localhost:7860) in a web browser. Drag one or more JPG, PNG, HEIC, HEIF, or DNG images onto the upload area, choose a confidence threshold, and select **Analyze images**. Annotated images and mite counts appear directly in the browser. Use **Download results** to save a ZIP containing annotated images, YOLO labels, and `statistics.csv`.
 
-4. Stop the application when finished:
+3. Stop the application when finished:
 ```bash
 docker compose down
 ```
 
 To use the pre-built GitHub Container Registry image instead, remove the `build` section from `compose.yaml` (or run `docker compose pull` after doing so). Images are published as `ghcr.io/jodivaso/varrodetector:latest` for the default branch and with version tags for releases. If the package is private, first authenticate with `docker login ghcr.io`.
 
-The browser connection has no password and is intended for local access. Do not expose port `6080` directly to the public internet; place it behind an authenticated reverse proxy if remote access is required. The display size can be adjusted with the `SCREEN_WIDTH` and `SCREEN_HEIGHT` values in `compose.yaml`.
+The browser connection has no login and Compose therefore binds port `7860` only to localhost. Do not expose it directly to the public internet; place it behind an authenticated reverse proxy if remote access is required.
 
 ##### Build workflow
 
