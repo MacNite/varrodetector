@@ -48,6 +48,16 @@ ANALYSIS_LOCK = threading.Lock()
 for directory in (INPUT_ROOT, RESULTS_ROOT, WORK_ROOT):
     directory.mkdir(parents=True, exist_ok=True)
 
+# A bind-mounted dataset shadows whatever the image created at these paths, so
+# the cache and config directories have to be recreated at startup.
+for variable in ("XDG_CACHE_HOME", "TORCH_HOME", "MPLCONFIGDIR", "YOLO_CONFIG_DIR"):
+    location = os.environ.get(variable)
+    if location:
+        try:
+            Path(location).mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            print(f"Could not create {variable}={location}: {exc}")
+
 
 def safe_name(name: str) -> str:
     """Turn an uploaded filename into a path that cannot escape the workspace."""

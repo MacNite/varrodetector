@@ -1,10 +1,17 @@
 FROM python:3.11-slim
 
+# Three mount points, so each can be its own dataset on a NAS:
+#   /data    input pictures, saved results, session workspaces
+#   /cache   PyTorch and Ultralytics downloads
+#   /config  Ultralytics settings
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     VD_DATA_DIR=/data \
     VD_PORT=7860 \
-    YOLO_CONFIG_DIR=/root/.config/Ultralytics
+    YOLO_CONFIG_DIR=/config \
+    XDG_CACHE_HOME=/cache \
+    TORCH_HOME=/cache/torch \
+    MPLCONFIGDIR=/cache/matplotlib
 
 RUN apt-get update \
     && apt-get install --no-install-recommends -y libgl1 libglib2.0-0 \
@@ -25,8 +32,8 @@ RUN pip install --no-cache-dir -r requirements-web.txt
 COPY . .
 
 # input: pictures from the host, results: saved runs, work: session workspaces
-RUN mkdir -p /data/input /data/results /data/work
-VOLUME ["/data"]
+RUN mkdir -p /data/input /data/results /data/work /cache /config
+VOLUME ["/data", "/cache", "/config"]
 
 EXPOSE 7860
 
