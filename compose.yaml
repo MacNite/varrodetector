@@ -4,23 +4,20 @@ services:
       context: .
     image: varrodetector:latest
     ports:
-      # Bound to localhost: the interface has no login of its own.
+      # Bound to localhost, because the interface has no login of its own.
+      # This means it is NOT reachable from other machines. To open it to the
+      # local network (a NAS, say), use "7860:7860" instead, and put it behind
+      # an authenticated reverse proxy if it needs to leave your network.
       - "127.0.0.1:7860:7860"
-    volumes:
-      # Everything the application reads and writes lives under ./data:
-      #   data/input    drop pictures here to analyse them without uploading
-      #   data/results  saved runs (images, labels, statistics, settings)
-      #   data/work     per-session workspaces, so a restart keeps your work
-      - ./data:/data
-      # Ultralytics font/config downloads, kept between restarts.
-      - varrodetector-cache:/root/.cache
-      - varrodetector-config:/root/.config
     environment:
       # Inference resolution. Lower it (e.g. 3008) on machines with little RAM.
       VD_IMGSZ: "6016"
+    volumes:
+      #   data    input pictures, saved results, session workspaces
+      #   cache   PyTorch and Ultralytics downloads
+      #   config  Ultralytics settings
+      - ./data:/data
+      - ./cache:/cache
+      - ./config:/config
     shm_size: "2gb"
     restart: unless-stopped
-
-volumes:
-  varrodetector-cache:
-  varrodetector-config:

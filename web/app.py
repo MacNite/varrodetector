@@ -46,7 +46,26 @@ SESSION_COOKIE = "vd_session"
 ANALYSIS_LOCK = threading.Lock()
 
 for directory in (INPUT_ROOT, RESULTS_ROOT, WORK_ROOT):
-    directory.mkdir(parents=True, exist_ok=True)
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        # Almost always a read-only or wrongly-owned mount. Say so plainly:
+        # a bare traceback here looks like a crash of unknown origin.
+        raise SystemExit(
+            f"VarroDetector cannot write to {directory}: {exc}\n"
+            f"Check that the volume mounted at {DATA_ROOT} exists and is writable "
+            f"by the user the container runs as (uid {os.getuid()}, gid {os.getgid()})."
+        ) from exc
+
+# A bind-mounted dataset shadows whatever the image created at these paths, so
+# the cache and config directories have to be recreated at startup.
+for variable in ("XDG_CACHE_HOME", "TORCH_HOME", "MPLCONFIGDIR", "YOLO_CONFIG_DIR"):
+    location = os.environ.get(variable)
+    if location:
+        try:
+            Path(location).mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            print(f"Could not create {variable}={location}: {exc}", flush=True)
 
 
 def safe_name(name: str) -> str:
@@ -643,8 +662,17 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(
-        app,
-        host=os.environ.get("VD_HOST", "0.0.0.0"),
-        port=int(os.environ.get("VD_PORT", "7860")),
-    )
+    host = os.environ.get("VD_HOST", "0.0.0.0")
+    port = int(os.environ.get("VD_PORT", "7860"))
+
+    # Printed so `docker logs` shows where the server is listening and which
+    # paths it is actually using, which is the first thing to check when the
+    # page will not open.
+    print("VarroDetector browser interface", flush=True)
+    print(f"  listening on   http://{host}:{port}", flush=True)
+    print(f"  data           {DATA_ROOT}", flush=True)
+    print(f"  cache          {os.environ.get('XDG_CACHE_HOME', '(default)')}", flush=True)
+    print(f"  config         {os.environ.get('YOLO_CONFIG_DIR', '(default)')}", flush=True)
+    print(f"  inference size {core.IMGSZ}", flush=True)
+
+    uvicorn.run(app, host=host, port=port)

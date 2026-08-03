@@ -87,17 +87,20 @@ detection, which wins over the plain confidence threshold.
 
 ##### Mounted volumes
 
-Everything the container reads and writes lives under `./data` on the host:
+The container uses three mount points, so each can be a separate dataset or volume:
 
 | Path | Purpose |
 | --- | --- |
 | `data/input` | Drop pictures here to analyse them without uploading through the browser. |
 | `data/results` | Saved runs: `images/`, `labels/`, `all_information/`, `statistics.csv`, `statistics_subfolders.csv`, `settings.txt` and `roi.txt` — the same layout the desktop application writes. |
 | `data/work` | Per-session workspaces (converted pictures, masks, thumbnails, boxes). Your work survives `docker compose restart`. |
+| `cache` | PyTorch and Ultralytics downloads (`XDG_CACHE_HOME`, `TORCH_HOME`, `MPLCONFIGDIR`). |
+| `config` | Ultralytics settings (`YOLO_CONFIG_DIR`). |
 
-Two named volumes (`varrodetector-cache`, `varrodetector-config`) keep the model and
-Ultralytics caches between restarts. The container runs as root, so files under
-`./data` are root-owned on Linux hosts; add `user: "${UID}:${GID}"` to `compose.yaml`
+Two further mounts, `./cache` and `./config`, keep the PyTorch and Ultralytics
+downloads and settings between restarts. Keeping them separate from `./data` means
+each can be its own dataset or volume on a NAS. The container runs as root, so these
+files are root-owned on Linux hosts; add `user: "${UID}:${GID}"` to `compose.yaml`
 if that matters to you.
 
 On machines with little memory, lower the inference resolution by setting
