@@ -283,7 +283,13 @@ canvas.addEventListener('pointerdown', (event) => {
   if (!state.img || event.button === 2) return;
   const [px, py] = pointerPos(event);
   const [ix, iy] = toImage(px, py);
-  canvas.setPointerCapture(event.pointerId);
+  // Capturing keeps a drag alive when the finger or cursor leaves the canvas,
+  // but it throws if the pointer is already gone. Losing capture only costs a
+  // little robustness at the edges; letting it throw here would abort the
+  // handler and drop the drag entirely.
+  try {
+    canvas.setPointerCapture(event.pointerId);
+  } catch (_) { /* pointer no longer active */ }
 
   const wantsPan = state.mode === 'pan' || state.spaceDown || event.button === 1;
   if (wantsPan) {

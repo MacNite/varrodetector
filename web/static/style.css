@@ -325,7 +325,15 @@ body {
   background: #dfe3e8;
 }
 
-#canvas { display: block; width: 100%; height: 100%; }
+/* touch-action: none keeps the browser from turning a finger drag into a page
+   scroll, so the box, pan and ROI tools work on a touchscreen. The page is
+   still scrolled from the panels above and below the viewer. */
+#canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
 #canvas.is-panning { cursor: grabbing; }
 #canvas.mode-pan { cursor: grab; }
 #canvas.mode-roi { cursor: crosshair; }
@@ -482,9 +490,74 @@ input[type="range"] { width: 100%; accent-color: var(--primary); }
   .topbar__progress { min-width: 200px; }
 }
 
+/* Phones and narrow windows: the three-column desktop layout becomes a single
+   scrolling page. The panels must take their natural height here — pinning
+   them to a share of the viewport hides the controls inside a tiny scroll
+   box, which is exactly where the Analyse button used to disappear. */
 @media (max-width: 820px) {
-  body { overflow: auto; }
-  .layout { grid-template-columns: 1fr; }
-  .panel { max-height: 300px; }
+  html, body {
+    height: auto;
+    overflow: visible;
+  }
+
+  body { display: block; }
+
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    height: auto;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    gap: 10px;
+  }
+
+  .topbar__title p { display: none; }
+
+  .topbar__progress {
+    order: 3;
+    min-width: 100%;
+    margin-left: 0;
+  }
+
+  .progress__label { max-width: none; }
+
+  /* Block layout, so every panel is as tall as its content. */
+  .layout { display: block; }
+
+  .panel {
+    max-height: none;
+    overflow: visible;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  /* The picture list is the one part worth capping, so the viewer stays
+     reachable without a long scroll past dozens of thumbnails. */
+  .imagelist {
+    max-height: 40vh;
+    overflow-y: auto;
+  }
+
   .viewer { height: 70vh; }
+
+  .toolbar {
+    flex-wrap: wrap;
+    gap: 8px 12px;
+  }
+
+  .toolbar__group--right { margin-left: 0; }
+
+  /* The keyboard/mouse hint does not apply to touch and wraps into a tall
+     narrow column when squeezed. */
+  .toolbar__hint { display: none; }
+
+  .panel__section--foot { margin-top: 0; }
+}
+
+@media (max-width: 420px) {
+  .tool { padding: 6px 9px; }
+  .topbar__logo { height: 30px; }
+  .topbar__title h1 { font-size: 16px; }
 }
