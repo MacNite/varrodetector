@@ -43,29 +43,83 @@ pip install -r requirements.txt
 python varroa_mite_gui.py
 ```
 
-#### Option 3: Run in Docker (Browser-native interface)
+#### Option 3: Run in Docker (browser interface)
 
-The container provides a browser-native interface: uploads, progress, results, and downloads are regular web controls rather than a streamed desktop. You do not need an X server, VNC client, or browser VNC canvas.
+The container serves a browser interface that mirrors the desktop application: the
+same zoomable viewer, the same editable boxes, the same per-image confidence
+threshold, string detection and region of interest, and the same result files. No X
+server, VNC client or desktop streaming is involved — it is an ordinary web page.
 
 1. Build and start the application with Docker Compose:
 ```bash
 docker compose up --build -d
 ```
 
-2. Open [http://localhost:7860](http://localhost:7860) in a web browser. Drag one or more JPG, PNG, HEIC, HEIF, or DNG images onto the upload area, choose a confidence threshold, and select **Analyze images**. Annotated images and mite counts appear directly in the browser. Use **Download results** to save a ZIP containing annotated images, YOLO labels, and `statistics.csv`.
+2. Open [http://localhost:7860](http://localhost:7860) and press **Upload pictures**.
+   Select one or more JPG, PNG, HEIC, HEIF or DNG files (you can also drag them onto
+   the page), then press **Analyse**.
 
 3. Stop the application when finished:
 ```bash
 docker compose down
 ```
 
-To use the pre-built GitHub Container Registry image instead, remove the `build` section from `compose.yaml` (or run `docker compose pull` after doing so). Images are published as `ghcr.io/jodivaso/varrodetector:latest` for the default branch and with version tags for releases. If the package is private, first authenticate with `docker login ghcr.io`.
+The first build downloads PyTorch and takes a while. Inference runs on the CPU, so a
+6000-pixel sticky-sheet photograph takes roughly half a minute per image on a typical
+laptop.
 
-The browser connection has no login and Compose therefore binds port `7860` only to localhost. Do not expose it directly to the public internet; place it behind an authenticated reverse proxy if remote access is required.
+##### Using the interface
+
+| Control | What it does |
+| --- | --- |
+| **Upload pictures** | Choose pictures from your computer. Subfolders are preserved when you drag a folder in, so the per-subfolder statistics still work. |
+| **Add from mounted folder** | Appears when `data/input` contains pictures; adds them without uploading. |
+| **Boxes** tool | Drag on empty space to add a box, drag a box to move it, drag its corners or edges to resize, right-click a box to delete it. Manually added boxes get confidence 1.0, exactly as in the desktop application. |
+| **Pan** tool | Drag to move the picture. Holding <kbd>Space</kbd> pans in any mode; the scroll wheel zooms at the pointer. |
+| **ROI** tool | Click to place points, then click the first point again (or press <kbd>Enter</kbd>) to close the polygon. Only mites whose centre lies inside are counted. <kbd>Esc</kbd> cancels. |
+| **Confidence threshold** | Per image, applied instantly without re-running the model. **Apply to all images** copies it everywhere. |
+| **String detection** | Counts only the mites inside the green strings, using the mask found during analysis. Disabled when no strings were detected in that picture. |
+| **Save to volume** | Writes the full result tree to `data/results/<run name>/results`. |
+| **Download .zip** | Downloads the run you last saved. |
+
+The filter priority matches the desktop application: a manual ROI wins over string
+detection, which wins over the plain confidence threshold.
+
+##### Mounted volumes
+
+Everything the container reads and writes lives under `./data` on the host:
+
+| Path | Purpose |
+| --- | --- |
+| `data/input` | Drop pictures here to analyse them without uploading through the browser. |
+| `data/results` | Saved runs: `images/`, `labels/`, `all_information/`, `statistics.csv`, `statistics_subfolders.csv`, `settings.txt` and `roi.txt` — the same layout the desktop application writes. |
+| `data/work` | Per-session workspaces (converted pictures, masks, thumbnails, boxes). Your work survives `docker compose restart`. |
+
+Two named volumes (`varrodetector-cache`, `varrodetector-config`) keep the model and
+Ultralytics caches between restarts. The container runs as root, so files under
+`./data` are root-owned on Linux hosts; add `user: "${UID}:${GID}"` to `compose.yaml`
+if that matters to you.
+
+On machines with little memory, lower the inference resolution by setting
+`VD_IMGSZ` in `compose.yaml` (for example `3008`). The default, `6016`, is the value
+the desktop application uses.
+
+The interface has no login of its own, so Compose binds port `7860` to localhost only.
+Do not expose it directly to the internet; put it behind an authenticated reverse
+proxy if remote access is required.
 
 ##### Build workflow
 
 The GitHub Actions workflow in `.github/workflows/docker.yml` validates the image on pull requests and publishes an `linux/amd64` image to GitHub Container Registry on pushes to the default branch or a `v*` tag. The repository's **Actions** and **Packages: write** permissions must be enabled for publishing.
+
+##### Project layout
+
+| File | Role |
+| --- | --- |
+| `varroa_mite_gui.py` | The original desktop application, unchanged. |
+| `varroa_core.py` | The detection algorithms without any GUI: conversion, green strings, inference, filtering, export. |
+| `web/app.py` | FastAPI backend for the browser interface. |
+| `web/static/` | The browser interface itself (no build step, no external dependencies). |
 
 
 ## 📖 Citation

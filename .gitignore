@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Local data volume used by the Docker setup (see compose.yaml).
+data/work/
+data/results/
+data/input/*
+!data/input/.gitkeep
+
+# Output of the desktop application.
+processed_images/
+results/

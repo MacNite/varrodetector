@@ -1,2 +1,13 @@
--r requirements.txt
-gradio>=5.0,<7.0
+# Dependencies for the browser interface (web/app.py).
+# The desktop application keeps its own list in requirements.txt; customtkinter
+# and Tk are deliberately absent here so the container needs no display.
+pillow>=9.5.0
+opencv-python>=4.7.0
+numpy>=1.24.0
+ultralytics>=8.0.0
+scipy>=1.10.0
+rawpy>=0.18.0
+pillow-heif>=1.3.0
+fastapi>=0.110
+uvicorn[standard]>=0.27
+python-multipart>=0.0.9
