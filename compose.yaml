@@ -4,7 +4,10 @@ services:
       context: .
     image: varrodetector:latest
     ports:
-      # Bound to localhost: the interface has no login of its own.
+      # Bound to localhost, because the interface has no login of its own.
+      # This means it is NOT reachable from other machines. To open it to the
+      # local network (a NAS, say), use "7860:7860" instead, and put it behind
+      # an authenticated reverse proxy if it needs to leave your network.
       - "127.0.0.1:7860:7860"
     environment:
       # Inference resolution. Lower it (e.g. 3008) on machines with little RAM.
