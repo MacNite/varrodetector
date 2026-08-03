@@ -2,9 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="mobile-web-app-capable" content="yes">
   <title>VarroDetector</title>
   <link rel="icon" href="/api/logo/sidebar">
+  <link rel="apple-touch-icon" href="/api/logo/sidebar">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -18,18 +21,30 @@
   <div class="topbar__progress">
     <div class="progress"><div class="progress__bar" id="progress-bar"></div></div>
     <span class="progress__label" id="progress-label">Ready</span>
+    <button class="btn btn--danger btn--small" id="cancel-btn" hidden>Cancel</button>
   </div>
 </header>
 
 <main class="layout">
 
   <!-- ------------------------------------------------ left: pictures -->
-  <aside class="panel panel--left">
+  <aside class="panel panel--left" id="panel-images">
+    <div class="sheet__grip" aria-hidden="true"></div>
+    <div class="sheet__head">
+      <h2>Pictures</h2>
+      <button class="sheet__close" data-close-sheet aria-label="Close">✕</button>
+    </div>
+
     <div class="panel__section">
       <button class="btn btn--primary btn--block" id="upload-btn">
         <span class="btn__icon">📷</span> Upload pictures
       </button>
       <input type="file" id="file-input" multiple accept=".jpg,.jpeg,.png,.heic,.heif,.dng,image/*" hidden>
+
+      <button class="btn btn--ghost btn--block only-touch" id="camera-btn">
+        <span class="btn__icon">📸</span> Take a photo
+      </button>
+      <input type="file" id="camera-input" accept="image/*" capture="environment" hidden>
 
       <button class="btn btn--ghost btn--block" id="browse-btn" hidden>
         <span class="btn__icon">🗂</span> Add from mounted folder
@@ -54,11 +69,18 @@
   <section class="viewer">
     <div class="toolbar">
       <div class="toolbar__group" role="group" aria-label="Tool">
-        <button class="tool is-active" data-mode="boxes" title="Edit boxes — drag to add, drag a box to move, corners to resize, right-click to delete">▣ Boxes</button>
-        <button class="tool" data-mode="pan" title="Pan the image (or hold Space in any mode)">✥ Pan</button>
-        <button class="tool" data-mode="roi" title="Draw a region of interest — only mites inside it are counted">⬠ ROI</button>
+        <button class="tool is-active" data-mode="boxes" title="Edit boxes — drag to add, drag a box to move, corners to resize, right-click (or long-press) to delete">
+          <span class="tool__glyph">▣</span><span class="tool__text">Boxes</span>
+        </button>
+        <button class="tool" data-mode="pan" title="Pan the image (or hold Space in any mode)">
+          <span class="tool__glyph">✥</span><span class="tool__text">Pan</span>
+        </button>
+        <button class="tool" data-mode="roi" title="Draw a region of interest — only mites inside it are counted">
+          <span class="tool__glyph">⬠</span><span class="tool__text">ROI</span>
+        </button>
       </div>
       <div class="toolbar__group">
+        <button class="tool" id="undo-btn" title="Undo the last box change" disabled>↶</button>
         <button class="tool" id="zoom-out" title="Zoom out">−</button>
         <button class="tool" id="zoom-fit" title="Fit the image to the window">Fit</button>
         <button class="tool" id="zoom-in" title="Zoom in">+</button>
@@ -72,6 +94,15 @@
 
     <div class="canvas-wrap" id="canvas-wrap">
       <canvas id="canvas"></canvas>
+
+      <output class="hud-count" id="hud-count" hidden>0</output>
+
+      <div class="filmstrip" id="filmstrip" hidden>
+        <button class="filmstrip__btn" id="prev-image" aria-label="Previous picture">‹</button>
+        <span class="filmstrip__label" id="filmstrip-label"></span>
+        <button class="filmstrip__btn" id="next-image" aria-label="Next picture">›</button>
+      </div>
+
       <div class="canvas-message" id="canvas-message">
         <p>Upload sticky-sheet pictures and press <strong>Analyse</strong>.</p>
       </div>
@@ -79,8 +110,14 @@
   </section>
 
   <!-- ------------------------------------------------ right: controls -->
-  <aside class="panel panel--right">
-    <div class="panel__section">
+  <aside class="panel panel--right" id="panel-controls">
+    <div class="sheet__grip" aria-hidden="true"></div>
+    <div class="sheet__head">
+      <h2>Detection &amp; results</h2>
+      <button class="sheet__close" data-close-sheet aria-label="Close">✕</button>
+    </div>
+
+    <div class="panel__section" id="section-detection">
       <h2 class="panel__title">Detection</h2>
 
       <label class="field">
@@ -109,7 +146,7 @@
       <p class="hint" id="stat-images">0 images</p>
     </div>
 
-    <div class="panel__section panel__section--foot">
+    <div class="panel__section panel__section--foot" id="section-results">
       <h2 class="panel__title">Results</h2>
       <label class="field">
         <span class="field__label">Run name</span>
@@ -121,6 +158,24 @@
     </div>
   </aside>
 </main>
+
+<!-- ------------------------------------------- phone navigation bar -->
+<nav class="tabbar" id="tabbar">
+  <button class="tabbar__btn" data-sheet="panel-images">
+    <span class="tabbar__icon">🖼</span><span class="tabbar__label">Pictures</span>
+  </button>
+  <button class="tabbar__btn tabbar__btn--go" id="tab-analyze">
+    <span class="tabbar__icon">▶</span><span class="tabbar__label">Analyse</span>
+  </button>
+  <button class="tabbar__btn" data-sheet="panel-controls" data-focus="section-detection">
+    <span class="tabbar__icon">🎚</span><span class="tabbar__label">Adjust</span>
+  </button>
+  <button class="tabbar__btn" data-sheet="panel-controls" data-focus="section-results">
+    <span class="tabbar__icon">💾</span><span class="tabbar__label">Results</span>
+  </button>
+</nav>
+
+<div class="scrim" id="scrim" hidden></div>
 
 <!-- ------------------------------------------------ folder browser -->
 <dialog class="modal" id="browse-modal">

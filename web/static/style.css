@@ -17,9 +17,17 @@
   --border: #d1d5db;
   --radius: 8px;
   --topbar-height: 62px;
+  --tabbar-height: 58px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 * { box-sizing: border-box; }
+
+/* The browser's own [hidden] rule is only as strong as any class selector, so
+   a display on .btn or .filmstrip quietly beats it and the element stays on
+   screen. Everything here toggles visibility through the attribute, so it has
+   to win outright. */
+[hidden] { display: none !important; }
 
 html, body {
   height: 100%;
@@ -180,7 +188,18 @@ body {
 }
 .btn--ghost:hover:not(:disabled) { background: var(--surface); }
 
+.btn--danger { background: var(--error); color: #fff; }
+.btn--danger:hover:not(:disabled) { background: #dc2626; }
+
+.btn--small { padding: 5px 11px; font-size: 12.5px; }
+
 .btn:disabled { opacity: .45; cursor: not-allowed; }
+
+/* Apple's 44 px rule: anything smaller is a coin toss with a thumb. */
+@media (pointer: coarse) {
+  .btn { min-height: 44px; }
+  .btn--small { min-height: 34px; }
+}
 
 .linkbtn {
   font: inherit;
@@ -291,7 +310,7 @@ body {
 }
 
 .toolbar__group { display: flex; align-items: center; gap: 6px; }
-.toolbar__group--right { margin-left: auto; }
+.toolbar__group--right { margin-left: auto; min-width: 0; }
 
 .tool {
   font: inherit;
@@ -303,10 +322,20 @@ body {
   color: var(--secondary);
   padding: 6px 11px;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
 }
 
-.tool:hover { background: var(--surface); }
+.tool:hover:not(:disabled) { background: var(--surface); }
+.tool:disabled { opacity: .4; cursor: not-allowed; }
 .tool.is-active { background: var(--primary); border-color: var(--primary); color: #fff; }
+.tool__glyph { line-height: 1; }
+
+@media (pointer: coarse) {
+  .tool { min-height: 40px; }
+}
 
 .toolbar__zoom {
   font-size: 12px;
@@ -315,7 +344,16 @@ body {
   text-align: right;
 }
 
-.toolbar__hint { font-size: 12px; color: var(--text-muted); }
+/* Truncates rather than wrapping: a second line pushes the toolbar taller
+   and shoves the picture down. */
+.toolbar__hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
 
 .canvas-wrap {
   position: relative;
@@ -338,6 +376,65 @@ body {
 #canvas.mode-pan { cursor: grab; }
 #canvas.mode-roi { cursor: crosshair; }
 
+/* Counts and picture navigation float over the picture, so on a phone they
+   are readable without opening a panel. */
+.hud-count {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(31, 41, 55, .82);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  backdrop-filter: blur(4px);
+}
+
+.filmstrip {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(31, 41, 55, .82);
+  color: #fff;
+  backdrop-filter: blur(4px);
+  max-width: calc(100% - 24px);
+}
+
+.filmstrip__btn {
+  font: inherit;
+  font-size: 20px;
+  line-height: 1;
+  width: 38px;
+  height: 34px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.filmstrip__btn:hover:not(:disabled) { background: rgba(255, 255, 255, .16); }
+.filmstrip__btn:disabled { opacity: .35; cursor: not-allowed; }
+
+.filmstrip__label {
+  font-size: 12px;
+  padding: 0 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
 .canvas-message {
   position: absolute;
   inset: 0;
@@ -350,8 +447,6 @@ body {
   pointer-events: none;
   padding: 24px;
 }
-
-.canvas-message[hidden] { display: none; }
 
 /* -------------------------------------------------------------- controls */
 
@@ -483,36 +578,54 @@ input[type="range"] { width: 100%; accent-color: var(--primary); }
 .toast--error { background: var(--error); }
 .toast--success { background: var(--success); }
 
+/* ------------------------------------------------- sheets and tab bar */
+/* All of this is phone furniture; on a desktop it stays out of the way. */
+
+.sheet__grip,
+.sheet__head,
+.tabbar,
+.scrim { display: none; }
+
 /* ------------------------------------------------------------ responsive */
 
 @media (max-width: 1100px) {
   .layout { grid-template-columns: 230px minmax(0, 1fr) 260px; }
   .topbar__progress { min-width: 200px; }
+  .toolbar__hint { display: none; }
 }
 
-/* Phones and narrow windows: the three-column desktop layout becomes a single
-   scrolling page. The panels must take their natural height here — pinning
-   them to a share of the viewport hides the controls inside a tiny scroll
-   box, which is exactly where the Analyse button used to disappear. */
-@media (max-width: 820px) {
-  html, body {
-    height: auto;
-    overflow: visible;
+/* Phones and narrow windows. The picture is the app, so it keeps the whole
+   screen: the two side panels become bottom sheets reached from a tab bar,
+   and nothing scrolls except the sheets themselves. The previous layout
+   stacked all three panels into one long page, which meant scrolling past
+   the picture list to reach the confidence slider and back again for every
+   adjustment. */
+/* Comma is OR: a phone held sideways is 844 x 390 and would otherwise fall
+   back to the three-column desktop grid with no room for any of it. */
+@media (max-width: 820px), (max-height: 520px) and (max-width: 1180px) {
+  html { height: 100%; }
+
+  body {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    overflow: hidden;
+    overscroll-behavior: none;
   }
 
-  body { display: block; }
-
   .topbar {
-    position: sticky;
-    top: 0;
-    z-index: 20;
+    flex: 0 0 auto;
     height: auto;
     flex-wrap: wrap;
-    padding: 10px 14px;
-    gap: 10px;
+    padding: 8px 12px;
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+    gap: 8px 10px;
   }
 
   .topbar__title p { display: none; }
+  .topbar__logo { height: 30px; }
+  .topbar__title h1 { font-size: 16px; }
 
   .topbar__progress {
     order: 3;
@@ -520,44 +633,165 @@ input[type="range"] { width: 100%; accent-color: var(--primary); }
     margin-left: 0;
   }
 
-  .progress__label { max-width: none; }
+  .progress__label { max-width: none; font-size: 11.5px; }
 
-  /* Block layout, so every panel is as tall as its content. */
-  .layout { display: block; }
+  /* The viewer fills everything between the top bar and the tab bar. */
+  .layout {
+    display: block;
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
 
+  .viewer {
+    position: absolute;
+    inset: 0;
+  }
+
+  /* Panels turn into bottom sheets that slide over the picture. */
   .panel {
-    max-height: none;
-    overflow: visible;
-    border-left: 0;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-  }
-
-  /* The picture list is the one part worth capping, so the viewer stays
-     reachable without a long scroll past dozens of thumbnails. */
-  .imagelist {
-    max-height: 40vh;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: calc(var(--tabbar-height) + var(--safe-bottom));
+    z-index: 40;
+    max-height: min(72dvh, 640px);
+    border: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 18px 18px 0 0;
+    box-shadow: 0 -12px 40px rgba(15, 23, 42, .22);
     overflow-y: auto;
+    overscroll-behavior: contain;
+    transform: translateY(calc(100% + var(--tabbar-height)));
+    visibility: hidden;
+    transition: transform .26s cubic-bezier(.32, .72, 0, 1), visibility .26s;
   }
 
-  .viewer { height: 70vh; }
+  .panel.is-open {
+    transform: none;
+    visibility: visible;
+  }
+
+  .sheet__grip {
+    display: block;
+    width: 38px;
+    height: 4px;
+    margin: 8px auto 0;
+    border-radius: 999px;
+    background: var(--border);
+  }
+
+  /* Sticky, so opening the sheet on a section further down still leaves the
+     close button in reach. */
+  .sheet__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    padding: 6px 16px 8px;
+    background: var(--background);
+    border-bottom: 1px solid var(--surface-2);
+  }
+
+  .sheet__head h2 { margin: 0; font-size: 15px; }
+
+  .sheet__close {
+    font: inherit;
+    font-size: 16px;
+    line-height: 1;
+    width: 34px;
+    height: 34px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--secondary);
+    cursor: pointer;
+  }
+
+  .scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    background: rgba(15, 23, 42, .32);
+  }
+
+  .tabbar {
+    display: flex;
+    flex: 0 0 auto;
+    z-index: 45;
+    background: var(--background);
+    border-top: 1px solid var(--border);
+    padding-bottom: var(--safe-bottom);
+  }
+
+  .tabbar__btn {
+    font: inherit;
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    height: var(--tabbar-height);
+    border: 0;
+    background: none;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+
+  .tabbar__btn.is-active { color: var(--primary); }
+  .tabbar__btn:disabled { opacity: .4; }
+  .tabbar__icon { font-size: 17px; line-height: 1; }
+  .tabbar__label { font-size: 10.5px; font-weight: 600; }
+  .tabbar__btn--go { color: var(--accent-dark); }
+
+  .imagelist { max-height: none; }
+  .panel__section--foot { margin-top: 0; }
 
   .toolbar {
-    flex-wrap: wrap;
-    gap: 8px 12px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 10px;
+    padding: 6px 10px;
   }
+  .toolbar::-webkit-scrollbar { display: none; }
+  .toolbar__group { flex: 0 0 auto; }
+  .toolbar__group--right { margin-left: auto; min-width: 0; }
 
-  .toolbar__group--right { margin-left: 0; }
+  .modal { width: 100vw; max-width: 100vw; border-radius: 16px 16px 0 0; margin: auto auto 0; }
+  .browser { max-height: 50dvh; }
 
-  /* The keyboard/mouse hint does not apply to touch and wraps into a tall
-     narrow column when squeezed. */
-  .toolbar__hint { display: none; }
-
-  .panel__section--foot { margin-top: 0; }
+  /* Clear of the tab bar and of the picture navigation floating above it. */
+  .toast { bottom: calc(var(--tabbar-height) + var(--safe-bottom) + 58px); max-width: 88vw; }
+  .filmstrip { bottom: 10px; }
 }
 
-@media (max-width: 420px) {
-  .tool { padding: 6px 9px; }
-  .topbar__logo { height: 30px; }
-  .topbar__title h1 { font-size: 16px; }
+/* Narrow phones: the toolbar keeps only what a finger needs. */
+@media (max-width: 520px) {
+  .tool { padding: 8px 10px; }
+  .tool__text { display: none; }
+  .toolbar__zoom { display: none; }
+}
+
+/* Landscape on a phone leaves almost no vertical room; give it to the picture. */
+@media (max-height: 520px) and (max-width: 1180px) {
+  /* On :root, because the sheets position themselves against this too. */
+  :root { --tabbar-height: 46px; }
+  .topbar { padding-top: 4px; padding-bottom: 4px; }
+  .topbar__progress { order: 0; min-width: 160px; margin-left: auto; }
+  .tabbar__label { display: none; }
+  .panel { max-height: 84dvh; }
+}
+
+/* --------------------------------------------------------- touch only */
+/* Last in the file on purpose: these compete with .btn's own display at the
+   same specificity, so they have to come after it to win. */
+
+.only-touch { display: none; }
+@media (pointer: coarse) {
+  .only-touch { display: inline-flex; }
 }

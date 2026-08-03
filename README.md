@@ -77,13 +77,36 @@ laptop.
 | **Boxes** tool | Drag on empty space to add a box, drag a box to move it, drag its corners or edges to resize, right-click a box to delete it. Manually added boxes get confidence 1.0, exactly as in the desktop application. |
 | **Pan** tool | Drag to move the picture. Holding <kbd>Space</kbd> pans in any mode; the scroll wheel zooms at the pointer. |
 | **ROI** tool | Click to place points, then click the first point again (or press <kbd>Enter</kbd>) to close the polygon. Only mites whose centre lies inside are counted. <kbd>Esc</kbd> cancels. |
+| **Undo** (↶) | Takes back the last box change — added, moved, resized or deleted. <kbd>Ctrl</kbd>+<kbd>Z</kbd> does the same. The last 30 changes to the current picture are kept. |
 | **Confidence threshold** | Per image, applied instantly without re-running the model. **Apply to all images** copies it everywhere. |
 | **String detection** | Counts only the mites inside the green strings, using the mask found during analysis. Disabled when no strings were detected in that picture. |
+| **Cancel** | Stops a running analysis after the picture it is working on. Everything already counted is kept. |
 | **Save to volume** | Writes the full result tree to `data/results/<run name>/results`. |
 | **Download .zip** | Downloads the run you last saved. |
 
+<kbd>←</kbd> and <kbd>→</kbd> step through the pictures.
+
 The filter priority matches the desktop application: a manual ROI wins over string
 detection, which wins over the plain confidence threshold.
+
+##### On a phone or tablet
+
+The interface is a single screen on a narrow display: the picture fills it, and the
+two side panels become bottom sheets opened from the tab bar. Nothing scrolls except
+the sheets themselves, so the confidence slider is always two taps away from the
+picture it changes.
+
+| Gesture | What it does |
+| --- | --- |
+| Pinch | Zoom around the two fingers; they also drag the picture at the same time. |
+| Double tap | Zoom in on that spot, or back out to the whole sheet if already zoomed. |
+| Tap a box | Selects it and shows the resize handles. |
+| Press and hold a box | Deletes it — the touch equivalent of a right-click. Press ↶ to take it back. |
+| **Take a photo** | Opens the camera directly, for counting a sheet in the apiary. |
+
+Photographs from a phone are usually smaller than the 6016 px the model was trained
+on and are enlarged to suit it, and HEIC pictures are turned upright using their
+orientation tag instead of arriving sideways.
 
 ##### Mounted volumes
 
@@ -103,9 +126,36 @@ each can be its own dataset or volume on a NAS. The container runs as root, so t
 files are root-owned on Linux hosts; add `user: "${UID}:${GID}"` to `compose.yaml`
 if that matters to you.
 
-On machines with little memory, lower the inference resolution by setting
-`VD_IMGSZ` in `compose.yaml` (for example `3008`). The default, `6016`, is the value
-the desktop application uses.
+##### Tuning the detection
+
+Inference is **tiled**: the picture is scaled the way a single whole-image pass at
+`VD_IMGSZ` would scale it, then walked in overlapping tiles, and boxes appearing in
+more than one tile are merged. The mites keep the size the model was trained on while
+peak memory stays at one tile rather than one 6016-pixel image, which is what used to
+make the container run out of memory on a small machine. Because memory no longer
+depends on `VD_IMGSZ`, it can be raised rather than lowered when a sheet is
+photographed at very high resolution.
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `VD_IMGSZ` | `6016` | Long side the picture is scaled to before detection — the size the desktop application uses. |
+| `VD_TILE_MODE` | `auto` | `auto` tiles when the scaled picture is larger than a tile, `on` always tiles, `off` runs the old single whole-image pass. |
+| `VD_TILE` | `1536` | Tile size in pixels. Lower it on a machine with very little memory, raise it for speed. |
+| `VD_TILE_OVERLAP` | `192` | Overlap between neighbouring tiles. Only has to be wider than a mite. |
+| `VD_TILE_BATCH` | `4` | Tiles handed to the model at once. Higher is faster and needs more memory. |
+| `VD_MAX_UPSCALE` | `4` | How far a small picture may be enlarged to reach `VD_IMGSZ`. |
+| `VD_DEVICE` | auto | `cpu`, `cuda` or `mps`. Detected automatically when unset. |
+| `VD_MERGE_IOU` | `0.45` | Overlap above which two boxes are treated as the same mite. |
+| `VD_MASK_COVERAGE` | `0.5` | Share of a box that must lie inside the green strings for it to count. `1.0` is the desktop rule, which drops mites lying on a string. |
+| `VD_GREEN_HSV` | `30,25,40:140,255,255` | HSV window for the green strings. Widen it if your strings photograph darker or more yellow. |
+| `VD_WARMUP` | `1` | Loads the model while the page opens, so the first analysis does not stall on it. |
+
+The green strings are found by grouping the detected line segments into two
+orientations and fitting a line through each group, rather than trusting the single
+longest segment. Segments have to be both parallel *and* close to the same line, so a
+hive edge or the border of the picture no longer drags the fit off. The counting mask
+is then built from the exact geometry at full resolution instead of enlarging a small
+bitmap.
 
 The interface has no login of its own, so Compose binds port `7860` to localhost only.
 Do not expose it directly to the internet; put it behind an authenticated reverse
