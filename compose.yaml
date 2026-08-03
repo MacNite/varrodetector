@@ -10,8 +10,12 @@ services:
       # an authenticated reverse proxy if it needs to leave your network.
       - "127.0.0.1:7860:7860"
     environment:
-      # Inference resolution. Lower it (e.g. 3008) on machines with little RAM.
+      # Long side the picture is scaled to before detection. Inference is
+      # tiled, so this no longer drives peak memory: lower VD_TILE instead on
+      # a machine with very little RAM, and raise VD_IMGSZ for very high
+      # resolution sheets. See the README for the full list of VD_* settings.
       VD_IMGSZ: "6016"
+      VD_TILE: "1536"
     volumes:
       #   data    input pictures, saved results, session workspaces
       #   cache   PyTorch and Ultralytics downloads

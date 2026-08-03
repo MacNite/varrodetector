@@ -21,6 +21,7 @@ import threading
 import time
 import uuid
 import zipfile
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
 
@@ -92,7 +93,14 @@ class Session:
         self.states: dict[str, core.ImageState] = {}
         self.sources: dict[str, str] = {}  # rel_path -> original file, relative to originals/
         self.lock = threading.Lock()
-        self.job = {"running": False, "progress": 0.0, "message": "Ready", "error": None}
+        self.job = {
+            "running": False,
+            "progress": 0.0,
+            "message": "Ready",
+            "error": None,
+            "cancellable": False,
+        }
+        self.cancel = threading.Event()
         self.load()
 
     # -- persistence --------------------------------------------------------
@@ -180,14 +188,29 @@ class Session:
         }
 
 
+_INPUT_SCAN = {"at": 0.0, "found": False}
+_INPUT_SCAN_TTL = 30.0
+
+
 def has_input_pictures() -> bool:
-    """Whether the mounted input folder holds anything worth browsing."""
-    if not INPUT_ROOT.is_dir():
-        return False
-    for path in INPUT_ROOT.rglob("*"):
-        if path.is_file() and path.suffix.lower() in core.SUPPORTED_SUFFIXES:
-            return True
-    return False
+    """Whether the mounted input folder holds anything worth browsing.
+
+    The answer is cached: ``/api/state`` is polled twice a second while an
+    analysis runs, and walking a mounted network share that often is slow
+    enough to be felt.
+    """
+    now = time.monotonic()
+    if now - _INPUT_SCAN["at"] < _INPUT_SCAN_TTL:
+        return bool(_INPUT_SCAN["found"])
+
+    found = False
+    if INPUT_ROOT.is_dir():
+        for path in INPUT_ROOT.rglob("*"):
+            if path.is_file() and path.suffix.lower() in core.SUPPORTED_SUFFIXES:
+                found = True
+                break
+    _INPUT_SCAN.update(at=now, found=found)
+    return found
 
 
 SESSIONS: dict[str, Session] = {}
@@ -206,7 +229,16 @@ def get_session(request: Request) -> Session:
     return session
 
 
-app = FastAPI(title="VarroDetector")
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    # Load the model in the background while the page is still opening, so the
+    # first analysis does not stall for many seconds on the weights.
+    if os.environ.get("VD_WARMUP", "1") == "1":
+        threading.Thread(target=core.warm_up, daemon=True).start()
+    yield
+
+
+app = FastAPI(title="VarroDetector", lifespan=lifespan)
 
 
 @app.get("/")
@@ -388,17 +420,26 @@ def run_analysis(session: Session) -> None:
                 if rel_jpg not in session.states or not session.states[rel_jpg].analyzed
             ]
             if not pending:
-                session.job.update(running=False, progress=1.0, message="Nothing to analyse")
+                session.job.update(
+                    running=False, progress=1.0, message="Nothing to analyse", cancellable=False
+                )
                 return
 
             total = len(pending)
             prepared: list[core.PreparedImage] = []
 
+            # Preparing is roughly a fifth of the work; the model dominates.
+            # Splitting the bar evenly made it stall for minutes at 50%.
+            PREPARE_SHARE = 0.2
+
             session.job.update(message="Step 1 of 2: detecting green strings", progress=0.0)
             for index, (rel_jpg, original) in enumerate(pending, 1):
+                if session.cancel.is_set():
+                    session.job.update(running=False, progress=0.0, message="Cancelled", cancellable=False)
+                    return
                 session.job.update(
-                    progress=(index - 1) / (total * 2),
-                    message=f"Preparing image {index}/{total}: {rel_jpg}",
+                    progress=PREPARE_SHARE * (index - 1) / total,
+                    message=f"Preparing image {index}/{total}: {Path(rel_jpg).name}",
                 )
                 result = core.prepare_image(session.originals / original, original, session.processed)
                 if result is None:
@@ -408,16 +449,29 @@ def run_analysis(session: Session) -> None:
                 prepared.append(result)
 
             if not prepared:
-                session.job.update(running=False, progress=1.0, message="No readable pictures found")
+                session.job.update(
+                    running=False, progress=1.0, message="No readable pictures found", cancellable=False
+                )
                 return
 
             session.job.update(message="Step 2 of 2: detecting Varroa mites")
             for index, result in enumerate(prepared, 1):
-                session.job.update(
-                    progress=0.5 + (index - 1) / (len(prepared) * 2),
-                    message=f"Analysing image {index}/{len(prepared)}: {result.rel_path}",
-                )
-                boxes = core.detect(result.base_path)
+                if session.cancel.is_set():
+                    break
+                name = Path(result.rel_path).name
+                base = PREPARE_SHARE + (1 - PREPARE_SHARE) * (index - 1) / len(prepared)
+                span = (1 - PREPARE_SHARE) / len(prepared)
+
+                def report(fraction: float, _base=base, _span=span, _index=index, _name=name) -> None:
+                    session.job.update(
+                        progress=_base + _span * fraction,
+                        message=f"Analysing image {_index}/{len(prepared)}: {_name} ({fraction * 100:.0f}%)",
+                    )
+
+                report(0.0)
+                boxes = core.detect(result.base_path, progress=report, cancelled=session.cancel.is_set)
+                if session.cancel.is_set():
+                    break
 
                 with session.lock:
                     state = session.states.get(result.rel_path) or core.ImageState(rel_path=result.rel_path)
@@ -431,10 +485,21 @@ def run_analysis(session: Session) -> None:
                     session.states[result.rel_path] = state
                     session.save()
 
-            session.job.update(running=False, progress=1.0, message="Analysis complete")
+            if session.cancel.is_set():
+                # Whatever finished is kept; only the unstarted pictures are
+                # dropped, so the work already paid for is not thrown away.
+                session.job.update(
+                    running=False, progress=0.0, message="Analysis cancelled", cancellable=False
+                )
+            else:
+                session.job.update(
+                    running=False, progress=1.0, message="Analysis complete", cancellable=False
+                )
     except Exception as exc:  # pragma: no cover - surfaced to the browser
         print(f"Analysis failed: {exc}")
-        session.job.update(running=False, progress=0.0, message="Analysis failed", error=str(exc))
+        session.job.update(
+            running=False, progress=0.0, message="Analysis failed", error=str(exc), cancellable=False
+        )
 
 
 @app.post("/api/analyze")
@@ -445,9 +510,21 @@ def analyze(request: Request) -> dict:
     if not session.sources:
         raise HTTPException(status_code=400, detail="Upload some pictures first.")
 
-    session.job.update(running=True, progress=0.0, message="Starting…", error=None)
+    session.cancel.clear()
+    session.job.update(running=True, progress=0.0, message="Starting…", error=None, cancellable=True)
     threading.Thread(target=run_analysis, args=(session,), daemon=True).start()
     return {"started": True}
+
+
+@app.post("/api/cancel")
+def cancel_analysis(request: Request) -> dict:
+    """Ask the running analysis to stop after the picture it is working on."""
+    session = get_session(request)
+    if not session.job["running"]:
+        return {"cancelled": False}
+    session.cancel.set()
+    session.job.update(message="Cancelling…", cancellable=False)
+    return {"cancelled": True}
 
 
 # ---------------------------------------------------------------------------
@@ -674,5 +751,7 @@ if __name__ == "__main__":
     print(f"  cache          {os.environ.get('XDG_CACHE_HOME', '(default)')}", flush=True)
     print(f"  config         {os.environ.get('YOLO_CONFIG_DIR', '(default)')}", flush=True)
     print(f"  inference size {core.IMGSZ}", flush=True)
+    print(f"  tiling         {core.TILE_MODE} ({core.TILE_SIZE} px, {core.TILE_OVERLAP} px overlap)", flush=True)
+    print(f"  device         {core.get_device()}", flush=True)
 
     uvicorn.run(app, host=host, port=port)

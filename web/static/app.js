@@ -9,8 +9,14 @@
 
 'use strict';
 
-const HANDLE_PX = 9;      // grab radius for resize handles, in screen pixels
-const MIN_BOX_PX = 4;     // ignore accidental click-drags smaller than this
+/* A finger is a far blunter instrument than a mouse pointer, so the grab
+   radius and the "was that a drag or a tap?" threshold both grow on touch. */
+const COARSE = window.matchMedia('(pointer: coarse)').matches;
+const HANDLE_PX = COARSE ? 18 : 9;   // grab radius for resize handles, screen px
+const MIN_BOX_PX = COARSE ? 14 : 4;  // ignore accidental drags smaller than this
+const LONG_PRESS_MS = 500;           // press-and-hold on a box deletes it
+const DOUBLE_TAP_MS = 320;
+const UNDO_DEPTH = 30;
 
 const state = {
   images: [],
@@ -169,8 +175,9 @@ function draw() {
     ctx.strokeRect(sx1, sy1, sx2 - sx1, sy2 - sy1);
     if (hovered && state.mode === 'boxes') {
       ctx.fillStyle = '#f59e0b';
+      const size = COARSE ? 12 : 6;
       for (const [hx, hy] of [[sx1, sy1], [sx2, sy1], [sx1, sy2], [sx2, sy2]]) {
-        ctx.fillRect(hx - 3, hy - 3, 6, 6);
+        ctx.fillRect(hx - size / 2, hy - size / 2, size, size);
       }
     }
   }
@@ -186,13 +193,19 @@ function draw() {
   }
 }
 
-function fitToWindow() {
-  if (!state.img) return;
+function fitScale() {
+  if (!state.img) return 1;
   const wrap = el('canvas-wrap');
-  const scale = Math.min(
+  return Math.min(
     wrap.clientWidth / state.img.naturalWidth,
     wrap.clientHeight / state.img.naturalHeight,
   );
+}
+
+function fitToWindow() {
+  if (!state.img) return;
+  const wrap = el('canvas-wrap');
+  const scale = fitScale();
   state.view.scale = scale;
   state.view.x = (wrap.clientWidth - state.img.naturalWidth * scale) / 2;
   state.view.y = (wrap.clientHeight - state.img.naturalHeight * scale) / 2;
@@ -218,11 +231,18 @@ function updateZoomLabel() {
 /* --------------------------------------------------------- hit detection */
 
 function hitTest(imageX, imageY) {
-  const grab = HANDLE_PX / state.view.scale;
   const boxes = visibleBoxes();
   for (let i = boxes.length - 1; i >= 0; i--) {
     const { index, box } = boxes[i];
     const [x1, y1, x2, y2] = box;
+    // The grab radius is a screen distance, so zoomed out it covers a huge
+    // area of the picture: at "fit" on a phone a mite is a few pixels across
+    // and every tap would land on some box, making it impossible to draw a
+    // new one. Never reach further than the box is big.
+    const grab = Math.min(
+      HANDLE_PX / state.view.scale,
+      Math.max(x2 - x1, y2 - y1) * 0.6,
+    );
     const nearLeft = Math.abs(imageX - x1) <= grab;
     const nearRight = Math.abs(imageX - x2) <= grab;
     const nearTop = Math.abs(imageY - y1) <= grab;
@@ -255,6 +275,47 @@ const CURSORS = {
 
 /* --------------------------------------------------------- box mutations */
 
+/* Boxes are easy to nudge by accident with a thumb and, on a touchscreen,
+   there is no right-click to take a mistake back — so every change to the box
+   list is undoable. The stack holds whole box lists: they are small, and it
+   keeps undo correct no matter what kind of edit was made. */
+const undoStack = [];
+
+function snapshotBoxes() {
+  return state.detail ? state.detail.boxes.map((box) => box.slice()) : null;
+}
+
+function pushUndo(snapshot) {
+  const boxes = snapshot || snapshotBoxes();
+  if (!boxes) return;
+  undoStack.push(boxes);
+  if (undoStack.length > UNDO_DEPTH) undoStack.shift();
+  updateUndoButton();
+}
+
+function undo() {
+  const previous = undoStack.pop();
+  updateUndoButton();
+  if (!previous || !state.detail) return;
+  state.detail.boxes = previous;
+  state.hover = null;
+  persistBoxes();
+  scheduleDraw();
+}
+
+function updateUndoButton() {
+  el('undo-btn').disabled = !undoStack.length;
+}
+
+function deleteBox(index) {
+  if (!state.detail || !state.detail.boxes[index]) return;
+  pushUndo();
+  state.detail.boxes.splice(index, 1);
+  state.hover = null;
+  persistBoxes();
+  scheduleDraw();
+}
+
 let boxSaveTimer = null;
 function persistBoxes() {
   clearTimeout(boxSaveTimer);
@@ -273,6 +334,70 @@ function persistBoxes() {
 
 /* ----------------------------------------------------------- interaction */
 
+/* Every pointer currently on the canvas. One is a drag; two are a pinch. */
+const pointers = new Map();
+let pinch = null;
+let longPress = null;
+let longPressTimer = null;
+let lastTap = { time: 0, x: 0, y: 0 };
+let ignoreTapsUntil = 0;
+
+function cancelLongPress() {
+  clearTimeout(longPressTimer);
+  longPressTimer = null;
+  longPress = null;
+}
+
+/** Undo an in-flight drag, e.g. when a second finger turns it into a pinch. */
+function abortDrag() {
+  const drag = state.drag;
+  state.drag = null;
+  canvas.classList.remove('is-panning');
+  if (!drag) return;
+  if ((drag.type === 'move' || drag.type === 'resize') && state.detail) {
+    state.detail.boxes[drag.index] = drag.original.slice();
+  }
+  scheduleDraw();
+}
+
+function beginPinch() {
+  abortDrag();
+  cancelLongPress();
+  const [a, b] = [...pointers.values()];
+  pinch = {
+    distance: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1,
+    x: (a[0] + b[0]) / 2,
+    y: (a[1] + b[1]) / 2,
+  };
+}
+
+function updatePinch() {
+  const [a, b] = [...pointers.values()];
+  const distance = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
+  const x = (a[0] + b[0]) / 2;
+  const y = (a[1] + b[1]) / 2;
+  // Two fingers do both jobs at once: the midpoint drags the picture and the
+  // spread between them scales it around that same midpoint.
+  state.view.x += x - pinch.x;
+  state.view.y += y - pinch.y;
+  pinch.x = x;
+  pinch.y = y;
+  zoomAt(x, y, distance / pinch.distance);
+  pinch.distance = distance;
+}
+
+function handleDoubleTap(px, py) {
+  const now = performance.now();
+  const isDouble = now - lastTap.time < DOUBLE_TAP_MS && Math.hypot(px - lastTap.x, py - lastTap.y) < 34;
+  lastTap = isDouble ? { time: 0, x: 0, y: 0 } : { time: now, x: px, y: py };
+  if (!isDouble) return false;
+  // Zoomed out: jump in on the tapped spot. Zoomed in: back to the whole sheet.
+  const fit = fitScale();
+  if (state.view.scale < fit * 2) zoomAt(px, py, (fit * 4) / state.view.scale);
+  else fitToWindow();
+  return true;
+}
+
 canvas.addEventListener('wheel', (event) => {
   event.preventDefault();
   const [x, y] = pointerPos(event);
@@ -283,6 +408,13 @@ canvas.addEventListener('pointerdown', (event) => {
   if (!state.img || event.button === 2) return;
   const [px, py] = pointerPos(event);
   const [ix, iy] = toImage(px, py);
+
+  pointers.set(event.pointerId, [px, py]);
+  if (pointers.size === 2) { beginPinch(); return; }
+  if (pointers.size > 2 || pinch) return;
+  // A finger lifting out of a pinch must not start a fresh box or pan.
+  if (performance.now() < ignoreTapsUntil) return;
+
   // Capturing keeps a drag alive when the finger or cursor leaves the canvas,
   // but it throws if the pointer is already gone. Losing capture only costs a
   // little robustness at the edges; letting it throw here would abort the
@@ -290,6 +422,8 @@ canvas.addEventListener('pointerdown', (event) => {
   try {
     canvas.setPointerCapture(event.pointerId);
   } catch (_) { /* pointer no longer active */ }
+
+  if (event.pointerType === 'touch' && handleDoubleTap(px, py)) return;
 
   const wantsPan = state.mode === 'pan' || state.spaceDown || event.button === 1;
   if (wantsPan) {
@@ -303,7 +437,7 @@ canvas.addEventListener('pointerdown', (event) => {
     const first = state.roiDraft[0];
     if (first && state.roiDraft.length >= 3) {
       const [fx, fy] = toScreen(first[0], first[1]);
-      if (Math.hypot(fx - px, fy - py) <= 12) { finishRoi(); return; }
+      if (Math.hypot(fx - px, fy - py) <= HANDLE_PX + 6) { finishRoi(); return; }
     }
     state.roiDraft.push([ix, iy]);
     scheduleDraw();
@@ -311,6 +445,12 @@ canvas.addEventListener('pointerdown', (event) => {
   }
 
   const hit = hitTest(ix, iy);
+  // A finger has no hover, so a touched box stays highlighted: without that
+  // the resize handles are never drawn and resizing cannot be discovered.
+  if (event.pointerType === 'touch' && (hit ? hit.index : null) !== state.hover) {
+    state.hover = hit ? hit.index : null;
+    scheduleDraw();
+  }
   if (hit) {
     state.drag = {
       type: hit.handle === 'move' ? 'move' : 'resize',
@@ -319,7 +459,20 @@ canvas.addEventListener('pointerdown', (event) => {
       startX: ix,
       startY: iy,
       original: state.detail.boxes[hit.index].slice(),
+      snapshot: snapshotBoxes(),
     };
+    // Touch has no right-click, so press-and-hold on a box removes it.
+    if (event.pointerType === 'touch') {
+      longPress = { x: px, y: py, index: hit.index };
+      longPressTimer = setTimeout(() => {
+        const index = longPress.index;
+        cancelLongPress();
+        abortDrag();
+        deleteBox(index);
+        if (navigator.vibrate) navigator.vibrate(25);
+        toast('Box deleted — press ↶ to undo');
+      }, LONG_PRESS_MS);
+    }
   } else {
     state.drag = { type: 'new', startX: ix, startY: iy, rect: null };
   }
@@ -330,6 +483,13 @@ canvas.addEventListener('pointermove', (event) => {
   const [px, py] = pointerPos(event);
   const [ix, iy] = toImage(px, py);
   const drag = state.drag;
+
+  if (pointers.has(event.pointerId)) pointers.set(event.pointerId, [px, py]);
+  if (pinch) {
+    if (pointers.size >= 2) updatePinch();
+    return;
+  }
+  if (longPress && Math.hypot(px - longPress.x, py - longPress.y) > 12) cancelLongPress();
 
   if (!drag) {
     if (state.mode === 'boxes') {
@@ -377,12 +537,32 @@ canvas.addEventListener('pointermove', (event) => {
   scheduleDraw();
 });
 
+function endPointer(event) {
+  pointers.delete(event.pointerId);
+  cancelLongPress();
+  if (canvas.hasPointerCapture && canvas.hasPointerCapture(event.pointerId)) {
+    canvas.releasePointerCapture(event.pointerId);
+  }
+  if (pinch) {
+    if (pointers.size < 2) {
+      pinch = null;
+      // Whichever finger is still down would otherwise resume as a one-finger
+      // gesture the moment the other one lifts.
+      ignoreTapsUntil = performance.now() + 300;
+      abortDrag();
+    }
+    return true;
+  }
+  return false;
+}
+
 canvas.addEventListener('pointerup', (event) => {
+  if (endPointer(event)) return;
+
   const drag = state.drag;
   state.drag = null;
   canvas.classList.remove('is-panning');
   if (!drag) return;
-  if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
 
   if (drag.type === 'pan') return;
 
@@ -391,6 +571,7 @@ canvas.addEventListener('pointerup', (event) => {
     if (rect && (rect[2] - rect[0]) * state.view.scale > MIN_BOX_PX
              && (rect[3] - rect[1]) * state.view.scale > MIN_BOX_PX) {
       // User-drawn boxes get confidence 1.0, as in the desktop application.
+      pushUndo();
       state.detail.boxes.push([Math.round(rect[0]), Math.round(rect[1]), Math.round(rect[2]), Math.round(rect[3]), 1.0]);
       persistBoxes();
     }
@@ -400,30 +581,42 @@ canvas.addEventListener('pointerup', (event) => {
 
   const box = state.detail.boxes[drag.index];
   for (let i = 0; i < 4; i++) box[i] = Math.round(box[i]);
+  const moved = drag.original.some((value, index) => index < 4 && Math.round(value) !== box[index]);
+  if (!moved) return;
+  pushUndo(drag.snapshot);
   persistBoxes();
 });
+
+canvas.addEventListener('pointercancel', endPointer);
 
 canvas.addEventListener('contextmenu', (event) => {
   event.preventDefault();
   if (!state.img || !state.detail || state.mode !== 'boxes') return;
   const [px, py] = pointerPos(event);
   const hit = hitTest(...toImage(px, py));
-  if (!hit) return;
-  state.detail.boxes.splice(hit.index, 1);
-  state.hover = null;
-  persistBoxes();
-  scheduleDraw();
+  if (hit) deleteBox(hit.index);
 });
 
 window.addEventListener('keydown', (event) => {
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName);
   if (event.code === 'Space' && !event.repeat && event.target === document.body) {
     event.preventDefault();
     state.spaceDown = true;
     canvas.style.cursor = 'grab';
   }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !typing) {
+    event.preventDefault();
+    undo();
+    return;
+  }
   if (state.mode === 'roi' && state.roiDraft) {
     if (event.key === 'Enter') finishRoi();
     if (event.key === 'Escape') { state.roiDraft = null; scheduleDraw(); }
+  }
+  if (event.key === 'Escape') closeSheets();
+  if (!typing && !state.roiDraft) {
+    if (event.key === 'ArrowLeft') stepImage(-1);
+    if (event.key === 'ArrowRight') stepImage(1);
   }
 });
 
@@ -431,7 +624,19 @@ window.addEventListener('keyup', (event) => {
   if (event.code === 'Space') { state.spaceDown = false; canvas.style.cursor = ''; }
 });
 
-window.addEventListener('resize', resizeCanvas);
+/* Kept in step with the phone breakpoint in style.css. */
+const PHONE = window.matchMedia('(max-width: 820px), (max-height: 520px) and (max-width: 1180px)');
+
+window.addEventListener('resize', () => {
+  resizeCanvas();
+  if (!PHONE.matches) closeSheets();
+});
+
+// Turning a phone changes the canvas shape completely; refit rather than
+// leaving the picture anchored off in a corner.
+window.addEventListener('orientationchange', () => {
+  setTimeout(() => { resizeCanvas(); fitToWindow(); }, 250);
+});
 
 /* ------------------------------------------------------------------- roi */
 
@@ -517,7 +722,12 @@ function renderImageList() {
     count.textContent = image.analyzed ? image.count : '–';
 
     item.append(thumb, name, count);
-    item.addEventListener('click', () => selectImage(image.rel_path));
+    item.addEventListener('click', () => {
+      // On a phone the list is a sheet over the picture: picking one should
+      // show it, not leave the sheet covering what was just chosen.
+      closeSheets();
+      selectImage(image.rel_path);
+    });
     list.append(item);
   }
 }
@@ -531,7 +741,11 @@ async function selectImage(relPath) {
   state.current = relPath;
   state.roiDraft = null;
   state.hover = null;
+  // Undo entries hold box lists for one picture only.
+  undoStack.length = 0;
+  updateUndoButton();
   renderImageList();
+  updateFilmstrip();
 
   try {
     state.detail = await api(`/api/boxes/${encodePath(relPath)}`);
@@ -587,7 +801,38 @@ function applyStats(stats) {
   for (const image of state.images) {
     if (stats.counts && image.rel_path in stats.counts) image.count = stats.counts[image.rel_path];
   }
+  // The count matters most while looking at the picture, and on a phone the
+  // statistics panel is a sheet away, so it also floats over the viewer.
+  const count = el('hud-count');
+  count.hidden = !state.current;
+  count.textContent = `${stats.image} mite${stats.image === 1 ? '' : 's'} · ${stats.total} total`;
   renderImageList();
+  updateFilmstrip();
+}
+
+/* ------------------------------------------------- picture navigation */
+
+function analysedImages() {
+  return state.images.filter((image) => image.analyzed);
+}
+
+function stepImage(delta) {
+  const list = analysedImages();
+  if (list.length < 2) return;
+  const index = list.findIndex((image) => image.rel_path === state.current);
+  const next = list[((index < 0 ? 0 : index + delta) + list.length) % list.length];
+  if (next && next.rel_path !== state.current) selectImage(next.rel_path);
+}
+
+function updateFilmstrip() {
+  const list = analysedImages();
+  const strip = el('filmstrip');
+  strip.hidden = list.length < 2 || !state.current;
+  if (strip.hidden) return;
+  const index = list.findIndex((image) => image.rel_path === state.current);
+  el('filmstrip-label').textContent = `${index + 1} / ${list.length}`;
+  el('prev-image').disabled = list.length < 2;
+  el('next-image').disabled = list.length < 2;
 }
 
 async function refreshStats() {
@@ -602,10 +847,11 @@ async function refreshStats() {
 }
 
 function updateButtons() {
-  const analysed = state.images.filter((image) => image.analyzed).length;
+  const analysed = analysedImages().length;
   el('analyze-btn').disabled = !state.images.length && !state.pendingUploads;
   el('save-btn').disabled = analysed === 0;
   el('download-btn').disabled = !state.lastSavedRun;
+  updateFilmstrip();
 }
 
 /* -------------------------------------------------------------- controls */
@@ -679,11 +925,17 @@ el('zoom-in').addEventListener('click', () => zoomAt(canvas.clientWidth / 2, can
 el('zoom-out').addEventListener('click', () => zoomAt(canvas.clientWidth / 2, canvas.clientHeight / 2, 1 / 1.25));
 el('zoom-fit').addEventListener('click', fitToWindow);
 
-const HINTS = {
+const HINTS = COARSE ? {
+  boxes: 'Drag to add a box · drag to move · press and hold a box to delete · pinch to zoom',
+  pan: 'Drag to move the picture · pinch or double-tap to zoom',
+  roi: 'Tap to place points · tap the first point again to close',
+} : {
   boxes: 'Drag to add a box · drag a box to move · corners to resize · right-click to delete',
   pan: 'Drag to move the picture · scroll to zoom',
   roi: 'Click to place points · click the first point or press Enter to close · Esc to cancel',
 };
+
+el('mode-hint').textContent = HINTS.boxes;
 
 document.querySelectorAll('.tool[data-mode]').forEach((button) => {
   button.addEventListener('click', () => {
@@ -696,15 +948,65 @@ document.querySelectorAll('.tool[data-mode]').forEach((button) => {
   });
 });
 
+el('undo-btn').addEventListener('click', undo);
+el('prev-image').addEventListener('click', () => stepImage(-1));
+el('next-image').addEventListener('click', () => stepImage(1));
+
+/* --------------------------------------------------------- phone sheets */
+/* Below 820 px the two side panels are bottom sheets driven by the tab bar.
+   The same DOM serves both layouts: on a desktop these classes do nothing. */
+
+let openSheetButton = null;
+
+function setSheet(button) {
+  const id = button ? button.dataset.sheet : null;
+  document.querySelectorAll('.panel').forEach((panel) => {
+    panel.classList.toggle('is-open', panel.id === id);
+  });
+  document.querySelectorAll('.tabbar__btn').forEach((other) => {
+    other.classList.toggle('is-active', other === button);
+  });
+  el('scrim').hidden = !id;
+  openSheetButton = button;
+
+  if (button && button.dataset.focus) {
+    const target = el(button.dataset.focus);
+    if (target) requestAnimationFrame(() => target.scrollIntoView({ block: 'start' }));
+  }
+}
+
+function closeSheets() {
+  if (openSheetButton) setSheet(null);
+}
+
+document.querySelectorAll('.tabbar__btn[data-sheet]').forEach((button) => {
+  button.addEventListener('click', () => setSheet(openSheetButton === button ? null : button));
+});
+
+document.querySelectorAll('[data-close-sheet]').forEach((button) => {
+  button.addEventListener('click', closeSheets);
+});
+
+el('scrim').addEventListener('click', closeSheets);
+
+el('tab-analyze').addEventListener('click', () => {
+  closeSheets();
+  el(el('cancel-btn').hidden ? 'analyze-btn' : 'cancel-btn').click();
+});
+
 /* ------------------------------------------------------------- uploading */
 
 el('upload-btn').addEventListener('click', () => el('file-input').click());
+el('camera-btn').addEventListener('click', () => el('camera-input').click());
 
-el('file-input').addEventListener('change', (event) => {
+const onFilesChosen = (event) => {
   const files = Array.from(event.target.files || []);
   event.target.value = '';
   if (files.length) uploadFiles(files);
-});
+};
+
+el('file-input').addEventListener('change', onFilesChosen);
+el('camera-input').addEventListener('change', onFilesChosen);
 
 document.addEventListener('dragover', (event) => event.preventDefault());
 
@@ -814,9 +1116,33 @@ el('analyze-btn').addEventListener('click', async () => {
   }
 });
 
+el('cancel-btn').addEventListener('click', async () => {
+  el('cancel-btn').disabled = true;
+  try {
+    await api('/api/cancel', { method: 'POST' });
+    toast('Stopping after the current picture…');
+  } catch (error) {
+    toast(error.message, 'error');
+  } finally {
+    el('cancel-btn').disabled = false;
+  }
+});
+
 function setProgress(fraction, message) {
   el('progress-bar').style.width = `${Math.round(fraction * 100)}%`;
   el('progress-label').textContent = message;
+}
+
+/** Show the analysis as running or idle across the top bar and the tab bar. */
+function setRunning(job) {
+  const running = Boolean(job && job.running);
+  el('cancel-btn').hidden = !(running && job.cancellable);
+  el('analyze-btn').disabled = running || !(state.images.length || state.pendingUploads);
+  const tab = el('tab-analyze');
+  tab.classList.toggle('is-active', running);
+  tab.querySelector('.tabbar__icon').textContent = running ? '■' : '▶';
+  tab.querySelector('.tabbar__label').textContent = running ? 'Stop' : 'Analyse';
+  tab.disabled = running && !job.cancellable;
 }
 
 async function pollJob() {
@@ -830,10 +1156,10 @@ async function pollJob() {
       break;
     }
     setProgress(job.progress, job.message);
+    setRunning(job);
     if (!job.running) {
       if (job.error) toast(`Analysis failed: ${job.error}`, 'error');
       await refreshStats();
-      el('analyze-btn').disabled = false;
       const first = state.images.find((image) => image.analyzed);
       if (!state.current && first) await selectImage(first.rel_path);
       else if (state.current) await selectImage(state.current);
@@ -842,6 +1168,7 @@ async function pollJob() {
     }
     await new Promise((resolve) => setTimeout(resolve, 700));
   }
+  setRunning(null);
   state.polling = false;
 }
 
@@ -948,12 +1275,14 @@ el('browse-add').addEventListener('click', async () => {
 
 async function init() {
   resizeCanvas();
+  updateUndoButton();
   try {
     const data = await api('/api/state');
     state.images = data.images;
     el('browse-btn').hidden = !data.input_mounted;
     applyStats(data.stats);
     updateButtons();
+    setRunning(data.job);
     if (data.job.running) { pollJob(); return; }
     const first = state.images.find((image) => image.analyzed);
     if (first) await selectImage(first.rel_path);
