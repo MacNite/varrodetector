@@ -4,12 +4,28 @@ services:
       context: .
     image: varrodetector:latest
     ports:
-      # Bound to localhost, because the interface has no login of its own.
-      # This means it is NOT reachable from other machines. To open it to the
-      # local network (a NAS, say), use "7860:7860" instead, and put it behind
-      # an authenticated reverse proxy if it needs to leave your network.
+      # Bound to localhost, because accounts are off by default: anyone who can
+      # reach this port has full access. It is NOT reachable from other
+      # machines. To open it to the local network (a NAS, say), use
+      # "7860:7860" instead. Before putting it on the internet, switch the
+      # accounts on below and terminate HTTPS in front of it — see
+      # docs/authentication.md.
       - "127.0.0.1:7860:7860"
     environment:
+      # Accounts and logins. Off by default, which keeps the historical
+      # single-user behaviour: one workspace per browser, no sign-in.
+      #   VD_AUTH: "1"            require a login; the first visit creates the admin
+      #   VD_COOKIE_SECURE: "1"   set when the service is served over HTTPS
+      #   VD_TRUST_PROXY: "1"     honour X-Forwarded-For behind a reverse proxy
+      #   VD_PUBLIC_URL: "https://varroa.example.org"   used in invitation links
+      # Invitation e-mails (optional; without a relay the administrator gets
+      # the invitation link in the browser instead):
+      #   VD_SMTP_ENABLED: "1"
+      #   VD_SMTP_HOST: "smtp.example.org"
+      #   VD_SMTP_PORT: "587"
+      #   VD_SMTP_USERNAME: "varroa@example.org"
+      #   VD_SMTP_PASSWORD: "…"   prefer an env_file or a Docker secret
+      #   VD_SMTP_FROM: "varroa@example.org"
       # Long side the picture is scaled to before detection. Inference is
       # tiled, so this no longer drives peak memory: lower VD_TILE instead on
       # a machine with very little RAM, and raise VD_IMGSZ for very high

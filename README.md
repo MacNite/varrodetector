@@ -115,8 +115,9 @@ The container uses three mount points, so each can be a separate dataset or volu
 | Path | Purpose |
 | --- | --- |
 | `data/input` | Drop pictures here to analyse them without uploading through the browser. |
-| `data/results` | Saved runs: `images/`, `labels/`, `all_information/`, `statistics.csv`, `statistics_subfolders.csv`, `settings.txt` and `roi.txt` — the same layout the desktop application writes. |
+| `data/results` | Saved runs: `images/`, `labels/`, `all_information/`, `statistics.csv`, `statistics_subfolders.csv`, `settings.txt` and `roi.txt` — the same layout the desktop application writes. With accounts on, each account keeps its runs in `data/results/<username>/`. |
 | `data/work` | Per-session workspaces (converted pictures, masks, thumbnails, boxes). Your work survives `docker compose restart`. |
+| `data/auth` | `users.json`: accounts, pending invitations and the cookie-signing secret. Only written when `VD_AUTH=1`. |
 | `cache` | PyTorch and Ultralytics downloads (`XDG_CACHE_HOME`, `TORCH_HOME`, `MPLCONFIGDIR`). |
 | `config` | Ultralytics settings (`YOLO_CONFIG_DIR`). |
 
@@ -157,9 +158,56 @@ hive edge or the border of the picture no longer drags the fit off. The counting
 is then built from the exact geometry at full resolution instead of enlarging a small
 bitmap.
 
-The interface has no login of its own, so Compose binds port `7860` to localhost only.
-Do not expose it directly to the internet; put it behind an authenticated reverse
-proxy if remote access is required.
+##### Users and authentication
+
+By default there is no login: Compose binds port `7860` to localhost only, and one
+workspace belongs to one browser. Set **`VD_AUTH=1`** to turn the container into a
+small multi-user service instead, which is what makes it safe to reach from
+outside that machine.
+
+```yaml
+services:
+  varrodetector:
+    environment:
+      VD_AUTH: "1"
+      VD_COOKIE_SECURE: "1"   # when a proxy in front serves HTTPS
+```
+
+With accounts on:
+
+- the first visit runs a setup wizard that creates the **administrator** — there is
+  no default password;
+- everybody signs in, and a workspace follows the **account**, so the same pictures,
+  boxes and thresholds are there on every device;
+- saved runs are kept apart per account under `data/results/<username>/<run>/`;
+- administrators manage people from **👤 your name → 👥 Users**: create accounts,
+  **invite by e-mail**, change roles, reset a password, delete accounts. You cannot
+  delete yourself or drop your own administrator role, so a server can never be
+  locked out of its own administration.
+
+Two roles are enough for a counting tool: **users** do everything the interface
+does, **administrators** additionally manage accounts.
+
+Invitations are one-off links valid for a week. Configure `VD_SMTP_*` and they are
+e-mailed; with no relay configured the link is simply shown to the administrator to
+pass on. Passwords are salted PBKDF2 hashes, sessions are signed cookies, and both
+live in one JSON file (`data/auth/users.json`) — accounts add no dependency to the
+image.
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `VD_AUTH` | off | `1` requires a login for everything. |
+| `VD_COOKIE_SECURE` | off | Marks the session cookie `Secure`. Set it when the service is served over HTTPS. |
+| `VD_TRUST_PROXY` | off | Take the client address from `X-Forwarded-For` — only behind a proxy you control. |
+| `VD_PUBLIC_URL` | from the request | Address used in invitation links. |
+| `VD_SESSION_TTL_HOURS` | `168` | How long a sign-in lasts. |
+| `VD_SMTP_ENABLED`, `VD_SMTP_HOST`, … | off | Relay used to send invitations. |
+
+Before publishing the port: terminate HTTPS in front of it, set `VD_COOKIE_SECURE=1`
+and `VD_TRUST_PROXY=1`, and read the rest — settings, recovery from a lock-out, the
+API and the honest limits — in **[docs/authentication.md](docs/authentication.md)**.
+Without `VD_AUTH` the interface is unauthenticated: keep it on localhost or behind
+an authenticated reverse proxy.
 
 ##### Build workflow
 
@@ -172,7 +220,12 @@ The GitHub Actions workflow in `.github/workflows/docker.yml` validates the imag
 | `varroa_mite_gui.py` | The original desktop application, unchanged. |
 | `varroa_core.py` | The detection algorithms without any GUI: conversion, green strings, inference, filtering, export. |
 | `web/app.py` | FastAPI backend for the browser interface. |
+| `web/auth.py` | Accounts, sessions and invitations (standard library only). |
+| `web/auth_api.py` | The `/api/auth` endpoints and the guards the rest of the API uses. |
+| `web/mailer.py` | Optional SMTP delivery for invitations. |
+| `web/test_auth.py` | Tests for the account handling: `pip install fastapi httpx && python web/test_auth.py`. |
 | `web/static/` | The browser interface itself (no build step, no external dependencies). |
+| `docs/authentication.md` | Users, authentication and what to do before exposing the service. |
 
 
 ## 📖 Citation
@@ -262,6 +315,16 @@ When you click "Save Results", a new folder named "results" will be created in y
 ## Sample images
 
 Some sample images to test the program can be downloaded [from here.](https://unirioja-my.sharepoint.com/:u:/g/personal/jodivaso_unirioja_es/EREh4ExsQDNEtqyid0AeL_ABldNzCcpmlQ4J-SzsjvT07w?e=5c65BJ) 
+
+## ☕ Support
+
+The Docker and browser interface in this fork is maintained by
+[MacNite](https://github.com/MacNite). If it saves you an evening of counting mites,
+you can [buy me a coffee](https://www.buymeacoffee.com/macnite). The sponsor button on
+the repository page comes from `.github/funding.yml`, the same configuration
+[HiveHub](https://github.com/MacNite/HiveHub) uses.
+
+The research behind VarroDetector itself was funded by the grants listed below.
 
 ## Acknowledgments
 

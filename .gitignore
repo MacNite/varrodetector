@@ -10,6 +10,9 @@ data/results/
 data/input/*
 !data/input/.gitkeep
 
+# Accounts: password hashes and the cookie-signing secret. Never commit these.
+data/auth/
+
 # Output of the desktop application.
 processed_images/
 results/

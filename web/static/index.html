@@ -10,7 +10,7 @@
   <link rel="apple-touch-icon" href="/api/logo/sidebar">
   <link rel="stylesheet" href="/static/style.css">
 </head>
-<body>
+<body class="is-booting">
 
 <header class="topbar">
   <img class="topbar__logo" src="/api/logo/sidebar" alt="">
@@ -23,6 +23,9 @@
     <span class="progress__label" id="progress-label">Ready</span>
     <button class="btn btn--danger btn--small" id="cancel-btn" hidden>Cancel</button>
   </div>
+  <button class="btn btn--ghost btn--small topbar__account" id="account-btn" hidden>
+    <span class="btn__icon">👤</span><span id="account-name">Account</span>
+  </button>
 </header>
 
 <main class="layout">
@@ -188,6 +191,137 @@
       <button class="btn btn--primary" id="browse-add" value="add" type="button">Add selected</button>
     </menu>
   </form>
+</dialog>
+
+<!-- --------------------------------------------------- sign in / sign up -->
+<!-- Only ever shown when the server runs with accounts (VD_AUTH=1). It covers
+     the whole application, so nothing behind it can be reached without one. -->
+<div class="gate" id="auth-gate" hidden>
+  <div class="gate__card">
+    <img class="gate__logo" src="/api/logo/sidebar" alt="">
+    <h1 class="gate__title" id="gate-title">Sign in</h1>
+    <p class="gate__text" id="gate-text"></p>
+
+    <form class="gate__form" id="login-form" hidden>
+      <label class="field">
+        <span class="field__label">Username</span>
+        <input type="text" id="login-username" autocomplete="username" required>
+      </label>
+      <label class="field">
+        <span class="field__label">Password</span>
+        <input type="password" id="login-password" autocomplete="current-password" required>
+      </label>
+      <button class="btn btn--primary btn--block" type="submit">Sign in</button>
+    </form>
+
+    <form class="gate__form" id="setup-form" hidden>
+      <label class="field">
+        <span class="field__label">Username</span>
+        <input type="text" id="setup-username" autocomplete="username" required>
+      </label>
+      <label class="field">
+        <span class="field__label">E-mail <small>(optional, so invitations you send have a reply address)</small></span>
+        <input type="email" id="setup-email" autocomplete="email">
+      </label>
+      <label class="field">
+        <span class="field__label">Password</span>
+        <input type="password" id="setup-password" autocomplete="new-password" required>
+      </label>
+      <label class="field">
+        <span class="field__label">Repeat the password</span>
+        <input type="password" id="setup-password2" autocomplete="new-password" required>
+      </label>
+      <button class="btn btn--primary btn--block" type="submit">Create the administrator</button>
+    </form>
+
+    <form class="gate__form" id="invite-form" hidden>
+      <label class="field">
+        <span class="field__label">Username</span>
+        <input type="text" id="invite-username" autocomplete="username" required>
+      </label>
+      <label class="field">
+        <span class="field__label">Password</span>
+        <input type="password" id="invite-password" autocomplete="new-password" required>
+      </label>
+      <label class="field">
+        <span class="field__label">Repeat the password</span>
+        <input type="password" id="invite-password2" autocomplete="new-password" required>
+      </label>
+      <button class="btn btn--primary btn--block" type="submit">Create my account</button>
+    </form>
+
+    <p class="gate__error" id="gate-error" hidden></p>
+  </div>
+</div>
+
+<!-- ---------------------------------------------------------- my account -->
+<dialog class="modal" id="account-modal">
+  <div class="modal__form">
+    <h2 class="modal__title">Your account</h2>
+    <p class="modal__path" id="account-summary"></p>
+
+    <label class="field">
+      <span class="field__label">Contact e-mail</span>
+      <input type="email" id="account-email" placeholder="you@example.com">
+    </label>
+    <button class="btn btn--ghost" id="account-email-save" type="button">Save e-mail</button>
+
+    <h3 class="modal__subtitle">Change your password</h3>
+    <label class="field">
+      <span class="field__label">Current password</span>
+      <input type="password" id="account-current" autocomplete="current-password">
+    </label>
+    <label class="field">
+      <span class="field__label">New password</span>
+      <input type="password" id="account-new" autocomplete="new-password">
+    </label>
+    <label class="field">
+      <span class="field__label">Repeat the new password</span>
+      <input type="password" id="account-new2" autocomplete="new-password">
+    </label>
+    <button class="btn btn--ghost" id="account-password-save" type="button">Change password</button>
+
+    <menu class="modal__actions">
+      <button class="btn btn--ghost" id="manage-users-btn" type="button" hidden>👥 Users</button>
+      <button class="btn btn--danger" id="logout-btn" type="button">Sign out</button>
+      <button class="btn btn--primary" id="account-close" type="button">Close</button>
+    </menu>
+  </div>
+</dialog>
+
+<!-- ------------------------------------------------- users (admins only) -->
+<dialog class="modal modal--wide" id="users-modal">
+  <div class="modal__form">
+    <h2 class="modal__title">Users</h2>
+    <ul class="userlist" id="user-list"></ul>
+
+    <h3 class="modal__subtitle">Invite somebody by e-mail</h3>
+    <div class="formrow">
+      <input type="email" id="invite-email" placeholder="beekeeper@example.com">
+      <select id="invite-role">
+        <option value="user">User</option>
+        <option value="admin">Administrator</option>
+      </select>
+      <button class="btn btn--primary" id="invite-btn" type="button">Send invitation</button>
+    </div>
+    <p class="hint" id="invite-hint"></p>
+    <ul class="userlist" id="invite-list"></ul>
+
+    <h3 class="modal__subtitle">Create an account directly</h3>
+    <div class="formrow">
+      <input type="text" id="new-username" placeholder="username" autocomplete="off">
+      <input type="password" id="new-password" placeholder="password" autocomplete="new-password">
+      <select id="new-role">
+        <option value="user">User</option>
+        <option value="admin">Administrator</option>
+      </select>
+      <button class="btn btn--ghost" id="create-user-btn" type="button">Create</button>
+    </div>
+
+    <menu class="modal__actions">
+      <button class="btn btn--primary" id="users-close" type="button">Close</button>
+    </menu>
+  </div>
 </dialog>
 
 <div class="toast" id="toast" hidden></div>

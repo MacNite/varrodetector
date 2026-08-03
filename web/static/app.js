@@ -49,6 +49,12 @@ async function api(url, options = {}) {
   if (!response.ok) {
     let detail = response.statusText;
     try { detail = (await response.json()).detail || detail; } catch (_) { /* not json */ }
+    // A session that ran out mid-use looks like any other failure to the code
+    // that asked, so catch it here and put the sign-in screen back up rather
+    // than leaving a workspace on screen that no longer answers.
+    if (response.status === 401 && account.enabled && !url.startsWith('/api/auth')) {
+      showGate('login', { title: 'Sign in', text: 'Your session has ended. Please sign in again.' });
+    }
     throw new Error(detail);
   }
   const type = response.headers.get('content-type') || '';
@@ -1271,6 +1277,374 @@ el('browse-add').addEventListener('click', async () => {
   }
 });
 
+/* -------------------------------------------------------------- accounts */
+/* Only in play when the server was started with VD_AUTH=1; otherwise the
+   status call reports "disabled" and none of this is ever shown. The server
+   decides everything — this only asks what to put on screen. */
+
+const account = { enabled: false, user: null, minPassword: 10, emailEnabled: false };
+
+function gateError(message) {
+  const node = el('gate-error');
+  node.textContent = message || '';
+  node.hidden = !message;
+}
+
+function showGate(mode, { title, text } = {}) {
+  // A dialog lives in the browser's top layer, above everything: leaving one
+  // open would float over the sign-in screen.
+  document.querySelectorAll('dialog[open]').forEach((dialog) => dialog.close());
+  el('auth-gate').hidden = false;
+  el('gate-title').textContent = title || 'Sign in';
+  el('gate-text').textContent = text || '';
+  el('gate-text').hidden = !text;
+  el('login-form').hidden = mode !== 'login';
+  el('setup-form').hidden = mode !== 'setup';
+  el('invite-form').hidden = mode !== 'invite';
+  gateError('');
+  const first = document.querySelector('.gate__form:not([hidden]) input:not([readonly])');
+  if (first) first.focus();
+}
+
+function updateAccountButton() {
+  const button = el('account-btn');
+  button.hidden = !account.enabled || !account.user;
+  if (!account.user) return;
+  el('account-name').textContent = account.user.username;
+  button.title = account.user.role === 'admin' ? 'Administrator — manage users' : 'Your account';
+  el('manage-users-btn').hidden = account.user.role !== 'admin';
+}
+
+/** Called once the browser holds a valid session: drop the gate and start. */
+async function signedIn(user) {
+  account.user = user;
+  el('auth-gate').hidden = true;
+  updateAccountButton();
+  // An invitation link has been used up; leave it out of the address bar so a
+  // reload (or a bookmark) does not come back to a dead token.
+  if (new URLSearchParams(location.search).has('invite')) {
+    history.replaceState({}, '', location.pathname);
+  }
+  await init();
+}
+
+function samePassword(first, second) {
+  if (first !== second) { gateError('The two passwords are not the same.'); return false; }
+  if (first.length < account.minPassword) {
+    gateError(`The password must be at least ${account.minPassword} characters long.`);
+    return false;
+  }
+  return true;
+}
+
+el('login-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  gateError('');
+  try {
+    const result = await apiJson('/api/auth/login', 'POST', {
+      username: el('login-username').value.trim(),
+      password: el('login-password').value,
+    });
+    el('login-password').value = '';
+    await signedIn(result.user);
+  } catch (error) {
+    gateError(error.message);
+  }
+});
+
+el('setup-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  gateError('');
+  if (!samePassword(el('setup-password').value, el('setup-password2').value)) return;
+  try {
+    const result = await apiJson('/api/auth/setup', 'POST', {
+      username: el('setup-username').value.trim(),
+      password: el('setup-password').value,
+      email: el('setup-email').value.trim() || null,
+    });
+    await signedIn(result.user);
+    toast('Administrator account created', 'success');
+  } catch (error) {
+    gateError(error.message);
+  }
+});
+
+el('invite-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  gateError('');
+  if (!samePassword(el('invite-password').value, el('invite-password2').value)) return;
+  try {
+    const result = await apiJson('/api/auth/invite/accept', 'POST', {
+      token: new URLSearchParams(location.search).get('invite'),
+      username: el('invite-username').value.trim(),
+      password: el('invite-password').value,
+    });
+    await signedIn(result.user);
+    toast('Welcome to VarroDetector', 'success');
+  } catch (error) {
+    gateError(error.message);
+  }
+});
+
+/* ------------------------------------------------------- account dialog */
+
+el('account-btn').addEventListener('click', () => {
+  if (!account.user) return;
+  const role = account.user.role === 'admin' ? 'administrator' : 'user';
+  el('account-summary').textContent = `${account.user.username} · ${role}`;
+  el('account-email').value = account.user.email || '';
+  el('account-current').value = '';
+  el('account-new').value = '';
+  el('account-new2').value = '';
+  el('account-modal').showModal();
+});
+
+el('account-close').addEventListener('click', () => el('account-modal').close());
+
+el('account-email-save').addEventListener('click', async () => {
+  try {
+    const result = await apiJson('/api/auth/email', 'POST', { email: el('account-email').value.trim() || null });
+    account.user.email = result.email;
+    toast('E-mail address saved', 'success');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+});
+
+el('account-password-save').addEventListener('click', async () => {
+  const next = el('account-new').value;
+  if (next !== el('account-new2').value) { toast('The two passwords are not the same.', 'error'); return; }
+  try {
+    await apiJson('/api/auth/password', 'POST', {
+      current_password: el('account-current').value,
+      new_password: next,
+    });
+    el('account-current').value = '';
+    el('account-new').value = '';
+    el('account-new2').value = '';
+    toast('Password changed — other browsers have been signed out', 'success');
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+});
+
+el('logout-btn').addEventListener('click', async () => {
+  try {
+    await api('/api/auth/logout', { method: 'POST' });
+  } catch (_) { /* signing out locally is what matters */ }
+  location.reload();
+});
+
+/* --------------------------------------------------------- user management */
+
+el('manage-users-btn').addEventListener('click', async () => {
+  el('account-modal').close();
+  el('users-modal').showModal();
+  el('invite-hint').textContent = account.emailEnabled
+    ? 'The invitation is e-mailed; the link also appears here so you can pass it on yourself.'
+    : 'No e-mail relay is configured, so the invitation link appears here for you to send on.';
+  await loadUsers();
+});
+
+el('users-close').addEventListener('click', () => el('users-modal').close());
+
+async function loadUsers() {
+  try {
+    const [users, invites] = await Promise.all([api('/api/auth/users'), api('/api/auth/invites')]);
+    account.emailEnabled = invites.email_enabled;
+    renderUsers(users.users);
+    renderInvites(invites.invites);
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+}
+
+function tag(text, extra = '') {
+  const node = document.createElement('span');
+  node.className = `user__tag ${extra}`.trim();
+  node.textContent = text;
+  return node;
+}
+
+function renderUsers(users) {
+  const list = el('user-list');
+  list.innerHTML = '';
+  for (const user of users) {
+    const isSelf = account.user && user.id === account.user.id;
+    const item = document.createElement('li');
+
+    const name = document.createElement('span');
+    name.className = 'user__name';
+    name.textContent = user.username;
+    item.append(name);
+    if (user.role === 'admin') item.append(tag('admin'));
+    if (isSelf) item.append(tag('you'));
+
+    const meta = document.createElement('span');
+    meta.className = 'user__meta';
+    const seen = user.last_login_at ? `last sign-in ${user.last_login_at.slice(0, 10)}` : 'never signed in';
+    meta.textContent = user.email ? `${user.email} · ${seen}` : seen;
+    item.append(meta);
+
+    const actions = document.createElement('span');
+    actions.className = 'user__actions user__spacer';
+
+    // Changing your own role away from admin (and deleting yourself) is refused
+    // by the server too; leaving the controls out keeps the offer honest.
+    if (!isSelf) {
+      const role = document.createElement('select');
+      for (const value of ['user', 'admin']) {
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = value === 'admin' ? 'Administrator' : 'User';
+        option.selected = user.role === value;
+        role.append(option);
+      }
+      role.addEventListener('change', async () => {
+        try {
+          await apiJson(`/api/auth/users/${user.id}`, 'PATCH', { role: role.value });
+          toast(`${user.username} is now ${role.value === 'admin' ? 'an administrator' : 'a user'}`, 'success');
+        } catch (error) {
+          toast(error.message, 'error');
+        }
+        loadUsers();
+      });
+      actions.append(role);
+    }
+
+    const reset = document.createElement('button');
+    reset.className = 'btn btn--ghost btn--small';
+    reset.type = 'button';
+    reset.textContent = 'Reset password';
+    reset.addEventListener('click', async () => {
+      const password = prompt(`New password for ${user.username}:`);
+      if (!password) return;
+      try {
+        await apiJson(`/api/auth/users/${user.id}/password`, 'POST', { password });
+        toast(`Password reset for ${user.username}`, 'success');
+      } catch (error) {
+        toast(error.message, 'error');
+      }
+    });
+    actions.append(reset);
+
+    if (!isSelf) {
+      const remove = document.createElement('button');
+      remove.className = 'btn btn--danger btn--small';
+      remove.type = 'button';
+      remove.textContent = 'Delete';
+      remove.addEventListener('click', async () => {
+        if (!confirm(`Delete the account “${user.username}”? Their saved runs and workspace stay on the volume.`)) return;
+        try {
+          await api(`/api/auth/users/${user.id}`, { method: 'DELETE' });
+          toast(`${user.username} deleted`, 'success');
+          loadUsers();
+        } catch (error) {
+          toast(error.message, 'error');
+        }
+      });
+      actions.append(remove);
+    }
+
+    item.append(actions);
+    list.append(item);
+  }
+}
+
+function renderInvites(invites) {
+  const list = el('invite-list');
+  list.innerHTML = '';
+  for (const invite of invites) {
+    const item = document.createElement('li');
+
+    const name = document.createElement('span');
+    name.className = 'user__name';
+    name.textContent = invite.email;
+    item.append(name);
+    item.append(tag(invite.role === 'admin' ? 'admin' : 'user'));
+    if (invite.expired) item.append(tag('expired', 'user__tag--expired'));
+
+    const meta = document.createElement('span');
+    meta.className = 'user__meta';
+    meta.textContent = `invited by ${invite.invited_by} · expires ${invite.expires_at.slice(0, 10)}`
+      + (invite.email_sent ? ' · e-mailed' : '');
+    item.append(meta);
+
+    const revoke = document.createElement('button');
+    revoke.className = 'btn btn--ghost btn--small user__spacer';
+    revoke.type = 'button';
+    revoke.textContent = 'Revoke';
+    revoke.addEventListener('click', async () => {
+      try {
+        await api(`/api/auth/invites/${invite.id}`, { method: 'DELETE' });
+        loadUsers();
+      } catch (error) {
+        toast(error.message, 'error');
+      }
+    });
+    item.append(revoke);
+    list.append(item);
+  }
+}
+
+el('invite-btn').addEventListener('click', async () => {
+  const email = el('invite-email').value.trim();
+  if (!email) { toast('Enter an e-mail address first.', 'error'); return; }
+  el('invite-btn').disabled = true;
+  try {
+    const result = await apiJson('/api/auth/invites', 'POST', { email, role: el('invite-role').value });
+    el('invite-email').value = '';
+    showInviteLink(result);
+    await loadUsers();
+  } catch (error) {
+    toast(error.message, 'error');
+  } finally {
+    el('invite-btn').disabled = false;
+  }
+});
+
+/** Show the one-off link, which is the only copy anybody ever gets. */
+function showInviteLink(result) {
+  const hint = el('invite-hint');
+  hint.textContent = '';
+  const line = document.createElement('span');
+  line.textContent = result.email_sent
+    ? 'Invitation sent. The link, in case it does not arrive: '
+    : `Invitation created${result.email_error ? ` (the mail could not be sent: ${result.email_error})` : ''}. Send this link: `;
+  const link = document.createElement('code');
+  link.textContent = result.link;
+  const copy = document.createElement('button');
+  copy.className = 'btn btn--ghost btn--small';
+  copy.type = 'button';
+  copy.textContent = 'Copy';
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(result.link);
+      toast('Link copied', 'success');
+    } catch (_) {
+      toast('Copy it from the box above.', 'error');
+    }
+  });
+  hint.append(line, link, ' ', copy);
+  toast(result.email_sent ? `Invitation e-mailed to ${result.invite.email}` : 'Invitation created', 'success');
+}
+
+el('create-user-btn').addEventListener('click', async () => {
+  try {
+    await apiJson('/api/auth/users', 'POST', {
+      username: el('new-username').value.trim(),
+      password: el('new-password').value,
+      role: el('new-role').value,
+    });
+    el('new-username').value = '';
+    el('new-password').value = '';
+    toast('Account created', 'success');
+    await loadUsers();
+  } catch (error) {
+    toast(error.message, 'error');
+  }
+});
+
 /* ----------------------------------------------------------------- start */
 
 async function init() {
@@ -1296,4 +1670,58 @@ async function init() {
   }
 }
 
-init();
+/** Ask the server whether this page needs a sign-in before it may start. */
+async function boot() {
+  let status = { enabled: false };
+  try {
+    status = await api('/api/auth/status');
+  } catch (_) {
+    // An unreachable status endpoint means an older server: carry on without
+    // accounts, exactly as that server expects.
+  }
+  account.enabled = Boolean(status.enabled);
+  account.minPassword = status.min_password_length || 10;
+  account.emailEnabled = Boolean(status.email_enabled);
+  document.body.classList.remove('is-booting');
+
+  if (!account.enabled) { await init(); return; }
+
+  const token = new URLSearchParams(location.search).get('invite');
+  if (token) {
+    try {
+      const invite = await api(`/api/auth/invite/${encodeURIComponent(token)}`);
+      account.minPassword = invite.min_password_length || account.minPassword;
+      showGate('invite', {
+        title: 'Create your account',
+        text: `${invite.invited_by} invited ${invite.email} as `
+          + `${invite.role === 'admin' ? 'an administrator' : 'a user'}. Choose how you want to sign in.`,
+      });
+      const username = el('invite-username');
+      if (invite.username) { username.value = invite.username; username.readOnly = true; }
+      return;
+    } catch (error) {
+      // Expired or already used: fall through to the ordinary sign-in screen,
+      // saying why rather than showing an empty form.
+      showGate('login', { title: 'Sign in', text: error.message });
+      return;
+    }
+  }
+
+  if (status.setup_required) {
+    showGate('setup', {
+      title: 'Welcome to VarroDetector',
+      text: 'This server has no accounts yet. The first one is the administrator, '
+        + 'who can then invite everybody else.',
+    });
+    return;
+  }
+
+  if (!status.authenticated) {
+    showGate('login', { title: 'Sign in', text: 'Sign in to open your workspace.' });
+    return;
+  }
+
+  await signedIn(status.user);
+}
+
+boot();

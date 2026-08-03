@@ -1,6 +1,6 @@
 """FastAPI backend for the VarroDetector browser interface.
 
-Each browser gets its own workspace on the mounted data volume:
+Each workspace lives on the mounted data volume:
 
     /data/work/<session>/originals          uploaded or imported pictures
     /data/work/<session>/processed_images   converted JPGs, masks, g-lined
@@ -8,6 +8,12 @@ Each browser gets its own workspace on the mounted data volume:
     /data/work/<session>/state.json         boxes, thresholds, ROIs
 
 Saved runs go to ``/data/results/<name>`` so they survive the container.
+
+Without accounts (the default) a workspace belongs to a browser, identified by
+a cookie. With ``VD_AUTH=1`` it belongs to a signed-in account instead, so the
+same pictures are there on every device and saved runs are kept apart per
+account under ``/data/results/<username>/<name>``. See web/auth.py and
+docs/authentication.md.
 """
 
 from __future__ import annotations
@@ -32,7 +38,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# Also this directory, so `auth` and `auth_api` import whether the application
+# is started as `python web/app.py` or with `uvicorn web.app:app`.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import auth  # noqa: E402
+import auth_api  # noqa: E402
+import mailer  # noqa: E402
 import varroa_core as core  # noqa: E402
 
 DATA_ROOT = Path(os.environ.get("VD_DATA_DIR", "/data"))
@@ -82,8 +94,12 @@ def safe_name(name: str) -> str:
 class Session:
     """One workspace: the images, their state, and the running analysis job."""
 
-    def __init__(self, sid: str):
+    def __init__(self, sid: str, results_root: Path | None = None):
         self.sid = sid
+        #: Where "Save to volume" writes. One shared folder without accounts;
+        #: one folder per account with them, so nobody can list or download
+        #: somebody else's runs.
+        self.results_root = results_root or RESULTS_ROOT
         self.root = WORK_ROOT / sid
         self.originals = self.root / "originals"
         self.processed = self.root / "processed_images"
@@ -218,13 +234,26 @@ SESSIONS_LOCK = threading.Lock()
 
 
 def get_session(request: Request) -> Session:
-    sid = request.cookies.get(SESSION_COOKIE)
-    if not sid or not re.fullmatch(r"[0-9a-f]{32}", sid):
-        raise HTTPException(status_code=401, detail="No session. Reload the page.")
+    """The workspace this request may use.
+
+    Every endpoint that reads or writes pictures goes through here, so this is
+    also the single place where the login is enforced: with ``VD_AUTH=1``
+    require_user rejects an unauthenticated request before any path is built.
+    """
+    user = auth_api.require_user(request)  # 401s when accounts are on and absent
+    if user is not None:
+        sid = auth.workspace_id(user)
+        results_root = RESULTS_ROOT / user["username"]
+    else:
+        sid = request.cookies.get(SESSION_COOKIE)
+        if not sid or not re.fullmatch(r"[0-9a-f]{32}", sid):
+            raise HTTPException(status_code=401, detail="No session. Reload the page.")
+        results_root = RESULTS_ROOT
+
     with SESSIONS_LOCK:
         session = SESSIONS.get(sid)
         if session is None:
-            session = Session(sid)
+            session = Session(sid, results_root)
             SESSIONS[sid] = session
     return session
 
@@ -239,11 +268,16 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="VarroDetector", lifespan=lifespan)
+app.include_router(auth_api.router)
 
 
 @app.get("/")
 def index(request: Request) -> Response:
     response = FileResponse(STATIC_DIR / "index.html")
+    if auth.AUTH_ENABLED:
+        # The workspace follows the account, so there is no anonymous cookie to
+        # hand out; the page asks /api/auth/status what to show.
+        return response
     sid = request.cookies.get(SESSION_COOKIE)
     if not sid or not re.fullmatch(r"[0-9a-f]{32}", sid):
         sid = uuid.uuid4().hex
@@ -670,7 +704,7 @@ def save_results(request: Request, payload: SaveRequest) -> dict:
             raise HTTPException(status_code=400, detail="Nothing to save yet.")
 
         name = safe_name(payload.name or "").replace("/", "_") or time.strftime("run-%Y%m%d-%H%M%S")
-        results_dir = RESULTS_ROOT / name / "results"
+        results_dir = session.results_root / name / "results"
         if results_dir.exists():
             shutil.rmtree(results_dir)
         core.export_results(states, session.processed, results_dir)
@@ -688,7 +722,7 @@ def download_results(request: Request, name: str) -> Response:
     """Zip a saved run so it can be downloaded through the browser."""
     session = get_session(request)
     clean = safe_name(name).replace("/", "_")
-    results_dir = RESULTS_ROOT / clean / "results"
+    results_dir = session.results_root / clean / "results"
     if not results_dir.is_dir():
         raise HTTPException(status_code=404, detail="No saved results with that name.")
 
@@ -703,9 +737,10 @@ def download_results(request: Request, name: str) -> Response:
 @app.get("/api/runs")
 def list_runs(request: Request) -> dict:
     """List previously saved runs on the results volume."""
-    get_session(request)
+    session = get_session(request)
+    root = session.results_root
     runs = []
-    for entry in sorted(RESULTS_ROOT.iterdir(), reverse=True) if RESULTS_ROOT.is_dir() else []:
+    for entry in sorted(root.iterdir(), reverse=True) if root.is_dir() else []:
         if (entry / "results").is_dir():
             runs.append({"name": entry.name, "saved": int((entry / "results").stat().st_mtime)})
     return {"runs": runs}
@@ -747,6 +782,22 @@ if __name__ == "__main__":
     # page will not open.
     print("VarroDetector browser interface", flush=True)
     print(f"  listening on   http://{host}:{port}", flush=True)
+    if auth.AUTH_ENABLED:
+        accounts = auth.user_count()
+        print(
+            f"  accounts       on ({accounts} account{'' if accounts == 1 else 's'}, "
+            f"{auth.STORE_PATH})",
+            flush=True,
+        )
+        if accounts == 0:
+            print("                 first visit creates the administrator", flush=True)
+        if not mailer.email_enabled():
+            print("  e-mail         no relay configured; invitation links are shown in the browser", flush=True)
+        if not auth.COOKIE_SECURE:
+            print("  cookies        not marked Secure — set VD_COOKIE_SECURE=1 when serving over HTTPS", flush=True)
+    else:
+        print("  accounts       off — anyone who can reach this port has full access", flush=True)
+        print("                 set VD_AUTH=1 to require a login (see docs/authentication.md)", flush=True)
     print(f"  data           {DATA_ROOT}", flush=True)
     print(f"  cache          {os.environ.get('XDG_CACHE_HOME', '(default)')}", flush=True)
     print(f"  config         {os.environ.get('YOLO_CONFIG_DIR', '(default)')}", flush=True)
