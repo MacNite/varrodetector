@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VarroDetector</title>
+  <link rel="icon" href="/api/logo/sidebar">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <img class="topbar__logo" src="/api/logo/sidebar" alt="">
+  <div class="topbar__title">
+    <h1>VarroDetector</h1>
+    <p>Automatic Varroa mite counting on sticky sheets</p>
+  </div>
+  <div class="topbar__progress">
+    <div class="progress"><div class="progress__bar" id="progress-bar"></div></div>
+    <span class="progress__label" id="progress-label">Ready</span>
+  </div>
+</header>
+
+<main class="layout">
+
+  <!-- ------------------------------------------------ left: pictures -->
+  <aside class="panel panel--left">
+    <div class="panel__section">
+      <button class="btn btn--primary btn--block" id="upload-btn">
+        <span class="btn__icon">📷</span> Upload pictures
+      </button>
+      <input type="file" id="file-input" multiple accept=".jpg,.jpeg,.png,.heic,.heif,.dng,image/*" hidden>
+
+      <button class="btn btn--ghost btn--block" id="browse-btn" hidden>
+        <span class="btn__icon">🗂</span> Add from mounted folder
+      </button>
+
+      <button class="btn btn--accent btn--block" id="analyze-btn" disabled>
+        <span class="btn__icon">▶</span> Analyse
+      </button>
+    </div>
+
+    <div class="panel__header">
+      <span>Images</span>
+      <button class="linkbtn" id="clear-btn" title="Remove every picture from this workspace">Clear</button>
+    </div>
+
+    <ul class="imagelist" id="image-list">
+      <li class="imagelist__empty">No pictures yet. Use <strong>Upload pictures</strong> to begin.</li>
+    </ul>
+  </aside>
+
+  <!-- ------------------------------------------------ centre: viewer -->
+  <section class="viewer">
+    <div class="toolbar">
+      <div class="toolbar__group" role="group" aria-label="Tool">
+        <button class="tool is-active" data-mode="boxes" title="Edit boxes — drag to add, drag a box to move, corners to resize, right-click to delete">▣ Boxes</button>
+        <button class="tool" data-mode="pan" title="Pan the image (or hold Space in any mode)">✥ Pan</button>
+        <button class="tool" data-mode="roi" title="Draw a region of interest — only mites inside it are counted">⬠ ROI</button>
+      </div>
+      <div class="toolbar__group">
+        <button class="tool" id="zoom-out" title="Zoom out">−</button>
+        <button class="tool" id="zoom-fit" title="Fit the image to the window">Fit</button>
+        <button class="tool" id="zoom-in" title="Zoom in">+</button>
+        <span class="toolbar__zoom" id="zoom-label">100%</span>
+      </div>
+      <div class="toolbar__group toolbar__group--right">
+        <button class="tool" id="roi-clear" hidden title="Remove the region of interest from this image">Clear ROI</button>
+        <span class="toolbar__hint" id="mode-hint">Drag to add a box · right-click a box to delete · scroll to zoom</span>
+      </div>
+    </div>
+
+    <div class="canvas-wrap" id="canvas-wrap">
+      <canvas id="canvas"></canvas>
+      <div class="canvas-message" id="canvas-message">
+        <p>Upload sticky-sheet pictures and press <strong>Analyse</strong>.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------ right: controls -->
+  <aside class="panel panel--right">
+    <div class="panel__section">
+      <h2 class="panel__title">Detection</h2>
+
+      <label class="field">
+        <span class="field__label">Confidence threshold
+          <output id="threshold-value">0.10</output>
+        </span>
+        <input type="range" id="threshold" min="0.01" max="1" step="0.01" value="0.1" disabled>
+      </label>
+      <button class="btn btn--ghost btn--block" id="threshold-all" disabled>Apply threshold to all images</button>
+
+      <label class="checkbox">
+        <input type="checkbox" id="string-detection" disabled>
+        <span>String detection <small>(count only inside the green strings)</small></span>
+      </label>
+      <button class="btn btn--ghost btn--block" id="string-all" disabled>Apply string setting to all images</button>
+      <p class="hint" id="string-hint" hidden>No green strings were found in this picture.</p>
+    </div>
+
+    <div class="panel__section">
+      <h2 class="panel__title">Statistics</h2>
+      <dl class="stats">
+        <div class="stat"><dt>Current image</dt><dd id="stat-image">0</dd></div>
+        <div class="stat"><dt id="stat-subfolder-label">Current subfolder</dt><dd id="stat-subfolder">0</dd></div>
+        <div class="stat stat--total"><dt>Total</dt><dd id="stat-total">0</dd></div>
+      </dl>
+      <p class="hint" id="stat-images">0 images</p>
+    </div>
+
+    <div class="panel__section panel__section--foot">
+      <h2 class="panel__title">Results</h2>
+      <label class="field">
+        <span class="field__label">Run name</span>
+        <input type="text" id="run-name" placeholder="run-20260803-1200">
+      </label>
+      <button class="btn btn--primary btn--block" id="save-btn" disabled>💾 Save to volume</button>
+      <button class="btn btn--ghost btn--block" id="download-btn" disabled>⬇ Download .zip</button>
+      <p class="hint" id="save-hint">Saved runs are written to the mounted <code>results</code> volume.</p>
+    </div>
+  </aside>
+</main>
+
+<!-- ------------------------------------------------ folder browser -->
+<dialog class="modal" id="browse-modal">
+  <form method="dialog" class="modal__form">
+    <h2 class="modal__title">Add pictures from the mounted folder</h2>
+    <p class="modal__path" id="browse-path">/data/input</p>
+    <ul class="browser" id="browse-list"></ul>
+    <menu class="modal__actions">
+      <button class="btn btn--ghost" value="cancel">Cancel</button>
+      <button class="btn btn--primary" id="browse-add" value="add" type="button">Add selected</button>
+    </menu>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

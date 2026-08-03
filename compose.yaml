@@ -2,8 +2,25 @@ services:
   varrodetector:
     build:
       context: .
-    image: ghcr.io/jodivaso/varrodetector:latest
+    image: varrodetector:latest
     ports:
+      # Bound to localhost: the interface has no login of its own.
       - "127.0.0.1:7860:7860"
-    shm_size: "1gb"
+    volumes:
+      # Everything the application reads and writes lives under ./data:
+      #   data/input    drop pictures here to analyse them without uploading
+      #   data/results  saved runs (images, labels, statistics, settings)
+      #   data/work     per-session workspaces, so a restart keeps your work
+      - ./data:/data
+      # Ultralytics font/config downloads, kept between restarts.
+      - varrodetector-cache:/root/.cache
+      - varrodetector-config:/root/.config
+    environment:
+      # Inference resolution. Lower it (e.g. 3008) on machines with little RAM.
+      VD_IMGSZ: "6016"
+    shm_size: "2gb"
     restart: unless-stopped
+
+volumes:
+  varrodetector-cache:
+  varrodetector-config:
